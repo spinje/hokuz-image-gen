@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { COMPLEXITIES, DEFAULTS, IMAGE_MODELS, QUALITIES } from "../constants.js";
 
-export const ModelSchema = z.enum(IMAGE_MODELS, {
+export const ModelIdSchema = z.enum(IMAGE_MODELS, {
   error: ({ input }) => {
     const retired = typeof input === "string" && /^gpt-image-2\.5-(flare|sunburst)$/.test(input);
     return retired
       ? `Hokuz 3 replaced '${input}' with '${input.replace("2.5", "2.6")}'. Low and medium quality cost more in 2.6. Check the budget before changing model.`
       : `Choose a supported model from ${IMAGE_MODELS.join(", ")}.`;
   },
-}).default(DEFAULTS.model).describe(
+});
+
+export const ModelSchema = ModelIdSchema.default(DEFAULTS.model).describe(
   `Choose ${IMAGE_MODELS.join(", ")}. The default is ${DEFAULTS.model}. ` +
   "Use Flare for speed or Sunburst for detailed layouts and precise edits. See quality for OpenAI cost estimates."
 );

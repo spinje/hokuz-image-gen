@@ -13,7 +13,7 @@ vi.mock("../../providers/index.js", async original => ({
   ...await original<typeof import("../../providers/index.js")>(), requireProviderKey: vi.fn(), editImage: edit,
 }));
 vi.mock("../../services/image-preview.js", () => ({
-  createImagePreview: () => { throw new Error("decoder must not run"); }, PreviewUnavailable: class extends Error {},
+  inspectImage: () => { throw new Error("decoder must not run"); }, PreviewUnavailable: class extends Error {},
 }));
 const { connectTestClient } = await import("../../__tests__/harness.js");
 let client: Awaited<ReturnType<typeof connectTestClient>> | undefined;

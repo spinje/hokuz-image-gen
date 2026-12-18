@@ -359,7 +359,7 @@ describe("inline previews through MCP", () => {
   it("keeps default and false calls original-only, and bounds an enabled JPEG without changing provider config", async () => {
     const bytes = await sharp({ create: { width: 1024, height: 256, channels: 3, background: "blue" } }).jpeg().toBuffer();
     generateMock.mockResolvedValue({ images: [{ data: bytes.toString("base64"), mimeType: "image/jpeg", width: 1024, height: 256 }], usage: { estimatedCostUsd: 0.067, costBasis: "per_image" } });
-    const decoder = vi.spyOn(previews, "createImagePreview");
+    const decoder = vi.spyOn(previews, "inspectImage");
     for (const option of [{}, { include_preview: false }]) {
       const result = await harness.callTool(TOOL, { prompt: "p", output_path: path.join(tmp, "out.jpg"), ...option });
       expect(result.isError).toBeFalsy();
@@ -406,7 +406,7 @@ describe("inline previews through MCP", () => {
     const bytes = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer();
     generateMock.mockResolvedValue({ images: [{ data: bytes.toString("base64"), mimeType: "image/png", width: 8, height: 8 }, { data: bytes.toString("base64"), mimeType: "image/png", width: 8, height: 8 }] });
     let filesAtFirstPreview: string[] | undefined;
-    vi.spyOn(previews, "createImagePreview").mockImplementationOnce(async () => {
+    vi.spyOn(previews, "inspectImage").mockImplementationOnce(async () => {
       filesAtFirstPreview = (await fs.readdir(tmp)).sort();
       throw new Error("arbitrary native details must not leak");
     });
@@ -424,7 +424,9 @@ describe("inline previews through MCP", () => {
     expect(result.content[2].type).toBe("image");
     expect(result.content[1]).toMatchObject({ type: "text", text: expect.stringContaining(output.images[1].path) });
     expect(firstText(result)).toContain(output.images[0].preview_warning);
-    expect(firstText(result)).not.toContain("Transparency requested but unverified");
+    expect(firstText(result)).toContain("Alpha unavailable");
+    expect(output.images[0].transparency).toEqual({ status: "unavailable", reason: "image decoding or processing failed" });
+    expect(output.images[1].transparency).toEqual({ status: "nonopaque_visible", ...output.images[1].preview!.alpha });
     expect(firstText(result)).not.toContain("arbitrary native details");
     for (const saved of output.images) expect(await fs.readFile(saved.path)).toEqual(bytes);
   });
@@ -442,6 +444,100 @@ describe("inline previews through MCP", () => {
       expect(firstText(result)).toContain(output.images[0].preview_warning);
       expect(await fs.readFile(output.images[0].path)).toEqual(bytes);
       expect(generateMock).toHaveBeenCalledTimes(1);
+      const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } }).png().toBuffer();
+      generateMock.mockResolvedValueOnce({ images: [{ data: png.toString("base64"), mimeType: "image/png" }] });
+      const transparent = await harness.callTool(TOOL, {
+        prompt: "p", output_path: path.join(tmp, "no-decoder.png"), model: "gpt-image-2.6-flare", transparent_background: true,
+      });
+      expect(transparent.structuredContent).toMatchObject({
+        status: "complete", images: [{ transparency: { status: "unavailable", reason: "optional image decoder unavailable" } }],
+      });
+      expect(transparent.content).toHaveLength(1);
+      expect(await fs.readFile(path.join(tmp, "no-decoder.png"))).toEqual(png);
     } finally { vi.doUnmock("sharp"); }
+  });
+});
+
+describe("automatic transparency checks", () => {
+  const request = (options = {}) => harness.callTool(TOOL, {
+    prompt: "p", model: "gpt-image-2.6-flare", output_path: path.join(tmp, "sticker.png"),
+    transparent_background: true, ...options,
+  });
+
+  it.each([
+    [false, 255, 255, "opaque", "fully opaque"],
+    [true, 255, 255, "opaque", "fully opaque"],
+    [true, 0, 0, "invisible", "No visible pixels"],
+    [true, 0, 254, "nonopaque_visible", "Fully transparent and visible pixels"],
+    [true, 128, 128, "nonopaque_visible", "No fully transparent pixels"],
+  ] as const)("measures original channel=%s from %i to %i without a preview", async (has_channel, min, max, status, message) => {
+    const raw = has_channel ? [1, 2, 3, min, 4, 5, 6, max] : [1, 2, 3, 4, 5, 6];
+    const bytes = await sharp(Buffer.from(raw), { raw: { width: 2, height: 1, channels: has_channel ? 4 : 3 } }).png().toBuffer();
+    generateMock.mockResolvedValue({ images: [{ data: bytes.toString("base64"), mimeType: "image/png" }] });
+    const result = await request();
+    const saved = path.join(tmp, "sticker.png");
+    expect(result.structuredContent).toMatchObject({ status: "complete" });
+    expect(result.structuredContent?.images).toEqual([{ path: saved, format: "png", transparency: { status, has_channel, min, max } }]);
+    expect(result.content).toHaveLength(1);
+    expect(firstText(result)).toContain(message);
+    expect(firstText(result)).toContain(`Original alpha ${min}–${max}`);
+    expect(await fs.readFile(saved)).toEqual(bytes);
+    expect(generateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("associates distinct WebP measurements with each saved path and skips unrequested inspection", async () => {
+    const inspect = vi.spyOn(previews, "inspectImage");
+    const files = await Promise.all([[255, 255], [0, 254]].map(([min, max]) =>
+      sharp(Buffer.from([1, 2, 3, min, 4, 5, 6, max]), { raw: { width: 2, height: 1, channels: 4 } })
+        .webp({ lossless: true }).toBuffer()
+    ));
+    for (const bytes of [...files, files[1]]) {
+      generateMock.mockResolvedValueOnce({ images: [{ data: bytes.toString("base64"), mimeType: "image/webp" }] });
+    }
+    const output_path = path.join(tmp, "sticker.webp");
+    const batch = await request({ output_path, num_images: 2 });
+    const output = batch.structuredContent as ImageToolOutput;
+    expect(output.images.map(image => image.transparency)).toEqual([
+      { status: "opaque", has_channel: false, min: 255, max: 255 },
+      { status: "nonopaque_visible", has_channel: true, min: 0, max: 254 },
+    ]);
+    for (const [i, image] of output.images.entries()) expect(await fs.readFile(image.path)).toEqual(files[i]);
+    expect(inspect).toHaveBeenCalledTimes(2);
+    const ordinary = await request({ output_path, transparent_background: false });
+    expect(ordinary.structuredContent?.images).toEqual([{ path: path.join(tmp, "sticker-3.webp"), format: "webp" }]);
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves alpha when preview encoding fails after measurement", async () => {
+    const alpha = { has_channel: true, min: 0, max: 254 };
+    const createPreview = vi.fn().mockRejectedValue(new Error("private codec details"));
+    const inspect = vi.spyOn(previews, "inspectImage").mockResolvedValue({ alpha, createPreview });
+    generateMock.mockResolvedValue(okResponse());
+    const result = await request({ include_preview: true });
+    expect(result.structuredContent).toMatchObject({ status: "complete", images: [{
+      transparency: { status: "nonopaque_visible", ...alpha },
+      preview_warning: expect.stringContaining("processing failed"),
+    }] });
+    expect(firstText(result)).toContain("Original alpha 0–254");
+    expect(firstText(result)).toContain("Alpha alone cannot identify the subject");
+    expect(firstText(result)).not.toContain("private codec details");
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(createPreview).toHaveBeenCalledTimes(1);
+    await request();
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(createPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a partial issue and usage when alpha is unavailable", async () => {
+    generateMock.mockResolvedValueOnce({ ...okResponse(), usage: { estimatedCostUsd: 0.02, costBasis: "tokens" } })
+      .mockRejectedValueOnce(new ToolError(ErrorType.API_ERROR, "Interrupted", "Stop."));
+    const result = await request({ num_images: 2 });
+    expect(result.structuredContent).toMatchObject({
+      status: "partial", issue: { message: "Interrupted" }, usage: { estimated_cost_usd: 0.02 },
+      images: [{ transparency: { status: "unavailable", reason: "unsupported image signature or MIME type" } }],
+    });
+    expect(firstText(result)).toContain("Alpha unavailable");
+    expect(firstText(result)).toContain("Only after the user approves");
+    expect(generateMock).toHaveBeenCalledTimes(2);
   });
 });

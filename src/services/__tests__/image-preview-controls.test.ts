@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createImagePreview } from "../image-preview.js";
+import { inspectImage } from "../image-preview.js";
 import { ErrorType } from "../../types.js";
+
+async function createImagePreview(...args: Parameters<typeof inspectImage>) {
+  return (await inspectImage(...args)).createPreview();
+}
 
 // Exercise our control flow without loading a native decoder or large images.
 const decoder = vi.hoisted(() => ({
@@ -112,3 +116,26 @@ describe("preview dimension limits", () => {
     expect(decoder.open).toHaveBeenCalledWith(Buffer.from(input, "base64"), expect.objectContaining({ limitInputPixels: 25_000_000 }));
   });
 });
+
+it("measures alpha once and defers all output pipelines until a preview is requested", async () => {
+  decoder.metadata.mockResolvedValue({ ...metadata, hasAlpha: true });
+  decoder.stats.mockResolvedValue({ channels: [{ min: 0, max: 254 }] });
+  const image = await inspectImage(input, "image/jpeg");
+  expect(image.alpha).toEqual({ has_channel: true, min: 0, max: 254 });
+  expect(decoder.stats).toHaveBeenCalledTimes(1);
+  expect(decoder.resize).not.toHaveBeenCalled();
+  expect(decoder.toBuffer).not.toHaveBeenCalled();
+  await image.createPreview();
+  expect(decoder.metadata).toHaveBeenCalledTimes(1);
+  expect(decoder.stats).toHaveBeenCalledTimes(1);
+  expect(decoder.resize).toHaveBeenCalledTimes(1);
+  expect(decoder.toBuffer).toHaveBeenCalledTimes(4);
+});
+
+it.each([[], [{ min: 1 }], [{ min: 20, max: 10 }], [{ min: 0, max: 256 }]])(
+  "rejects missing or inconsistent statistics %#", async (...channels) => {
+    decoder.metadata.mockResolvedValue({ ...metadata, hasAlpha: true });
+    decoder.stats.mockResolvedValue({ channels });
+    await expect(inspectImage(input, "image/jpeg")).rejects.toThrow("alpha inspection unavailable");
+  }
+);

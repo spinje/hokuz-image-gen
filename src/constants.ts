@@ -148,7 +148,7 @@ export const ENV_VARS = {
 /**
  * OpenAI image token prices in USD per million tokens. Hand-maintained from
  * https://developers.openai.com/api/docs/pricing and cited in the README;
- * used only to turn the reported token counts into an estimated cost.
+ * used for reported usage and output-only estimates.
  */
 export const OPENAI_PRICE_PER_MILLION_TOKENS = {
   textInput: 5,
@@ -341,14 +341,7 @@ function modelsWhere(supports: (caps: ImageModelCapabilities) => boolean, separa
   return IMAGE_MODELS.filter((model) => supports(IMAGE_MODEL_CAPABILITIES[model])).join(separator);
 }
 
-/**
- * Pure validation helper. Returns a diagnosis and next step if the
- * combination of options is unsupported by the model, otherwise null.
- *
- * Kept free of ToolError to avoid coupling constants to the error domain;
- * callers translate the explanation into a ToolError.
- */
-export function getUnsupportedModelOption(args: {
+type ModelOptions = {
   model: ImageModel;
   /** Undefined means "not asked for"; the provider applies its own default. */
   resolution?: Resolution;
@@ -360,10 +353,35 @@ export function getUnsupportedModelOption(args: {
   transparentBackground?: boolean;
   /** Number of images an edit is about to send; omitted by generate. */
   inputImageCount?: number;
-}): Pick<ToolIssue, "message" | "next_step"> | null {
-  const caps = IMAGE_MODEL_CAPABILITIES[args.model];
-  const who = `Model '${args.model}' (${caps.label})`;
+};
+type OptionIssue = Pick<ToolIssue, "message" | "next_step">;
 
+/**
+ * Pure validation helper. Returns a diagnosis and next step if the
+ * combination of options is unsupported by the model, otherwise null.
+ *
+ * Kept free of ToolError to avoid coupling constants to the error domain;
+ * callers translate the explanation into a ToolError.
+ */
+export function getUnsupportedModelOption(
+  args: ModelOptions, context: "paid" | "preflight" = "paid"
+): OptionIssue | null {
+  const issues = modelOptionIssues(args, context);
+  if (context === "paid") return issues.next().value ?? null;
+
+  const conflicts = [...issues];
+  if (!conflicts.length) return null;
+  return {
+    message: conflicts.map(issue => issue.message).join(" "),
+    next_step: [...new Set(conflicts.map(issue => issue.next_step))].join(" "),
+  };
+}
+
+function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight"): Generator<OptionIssue, void> {
+  const caps = IMAGE_MODEL_CAPABILITIES[args.model];
+  const who = context === "preflight" ? "This model" : `Model '${args.model}' (${caps.label})`;
+
+  const transparencyHint = "Keep this model only if opaque JPEG is acceptable. For transparency, recheck all constraints with OpenAI and PNG or WebP.";
   // Check transparency first. A model switch that loses alpha is not a fix.
   if (args.transparentBackground) {
     const { resolution, aspectRatio } = args;
@@ -376,32 +394,46 @@ export function getUnsupportedModelOption(args: {
       conflicts.push(`aspect_ratio '${aspectRatio}'`);
     }
     if (conflicts.length) {
-      return {
+      yield {
         message: `No supported model combines transparent_background=true with ${conflicts.join(" and ")}.`,
         next_step: "Confirm which requirement can change. Transparent output requires OpenAI and PNG or WebP. Choose 1K or 2K and a supported ratio such as 1:1 or 16:9. If all requirements are mandatory, use another workflow.",
       };
     }
     const editHint = resolution && !aspectRatio ? " To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio." : "";
     if (args.temperature !== undefined && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].supportsTemperature)) {
-      return {
+      yield {
         message: "No supported model combines transparent_background=true with temperature.",
-        next_step: `Omit temperature and use an OpenAI model (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+        next_step: context === "preflight"
+          ? "Omit temperature only if optional."
+          : `Omit temperature and use an OpenAI model (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
       };
     }
     if (!caps.supportsTransparentBackground) {
-      return {
+      yield {
         message: `${who} does not support transparent_background.`,
-        next_step: `Use a model that supports it (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+        next_step: context === "preflight"
+          ? transparencyHint
+          : `Use a model that supports it (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
       };
     }
   }
 
   if (args.resolution !== undefined && !caps.resolutions.includes(args.resolution)) {
-    return { message: `${who} does not support resolution '${args.resolution}'. Supported resolutions: ${caps.resolutions.join(", ")}.`, next_step: `Choose one of those, or a model that supports '${args.resolution}': ${modelsWhere((c) => c.resolutions.includes(args.resolution!))}.` };
+    yield {
+      message: `${who} does not support resolution '${args.resolution}'. Supported resolutions: ${caps.resolutions.join(", ")}.`,
+      next_step: context === "preflight"
+        ? "Choose a supported resolution if acceptable."
+        : `Choose one of those, or a model that supports '${args.resolution}': ${modelsWhere((c) => c.resolutions.includes(args.resolution!))}.`,
+    };
   }
 
   if (args.aspectRatio && !caps.aspectRatios.includes(args.aspectRatio)) {
-    return { message: `${who} does not support aspect ratio '${args.aspectRatio}'. Supported aspect ratios: ${caps.aspectRatios.join(", ")}.`, next_step: `Choose one of those, or a model that supports '${args.aspectRatio}': ${modelsWhere((c) => c.aspectRatios.includes(args.aspectRatio!))}.` };
+    yield {
+      message: `${who} does not support aspect ratio '${args.aspectRatio}'. Supported aspect ratios: ${caps.aspectRatios.join(", ")}.`,
+      next_step: context === "preflight"
+        ? "Choose a supported aspect ratio if acceptable."
+        : `Choose one of those, or a model that supports '${args.aspectRatio}': ${modelsWhere((c) => c.aspectRatios.includes(args.aspectRatio!))}.`,
+    };
   }
 
   // OpenAI derives the pixel size from the aspect ratio; without one it sends
@@ -411,46 +443,78 @@ export function getUnsupportedModelOption(args: {
     args.aspectRatio === undefined &&
     args.resolution !== undefined
   ) {
-    return { message: `${who} cannot apply resolution '${args.resolution}' when aspect_ratio is 'auto' because the provider chooses the output size.`, next_step: "To keep resolution, set aspect_ratio to 'match_input' for the nearest supported shape or choose an explicit ratio. To let the model choose the size, omit resolution." };
+    yield {
+      message: `${who} cannot apply resolution '${args.resolution}' when aspect_ratio is 'auto' because the provider chooses the output size.`,
+      next_step: context === "preflight"
+        ? "For a supported resolution, set aspect_ratio to 'match_input' or an explicit ratio. Otherwise omit resolution."
+        : "To keep resolution, set aspect_ratio to 'match_input' for the nearest supported shape or choose an explicit ratio. To let the model choose the size, omit resolution.",
+    };
   }
 
   if (args.outputFormat !== undefined && !caps.outputFormats.includes(args.outputFormat)) {
-    return { message: `${who} does not support output_format '${args.outputFormat}'.`, next_step: `Use ${caps.outputFormats.join(", ")}, or a model that supports '${args.outputFormat}': ${modelsWhere((c) => c.outputFormats.includes(args.outputFormat!))}.` };
+    yield {
+      message: `${who} does not support output_format '${args.outputFormat}'.`,
+      next_step: context === "preflight"
+        ? `This model can only use ${caps.outputFormats.join(", ")}.`
+        : `Use ${caps.outputFormats.join(", ")}, or a model that supports '${args.outputFormat}': ${modelsWhere((c) => c.outputFormats.includes(args.outputFormat!))}.`,
+    };
   }
 
   if (args.quality !== undefined && !caps.qualities.includes(args.quality)) {
     if (caps.qualities.length === 0) {
-      return { message: `${who} does not accept 'quality'; it is an OpenAI-only option.`, next_step: `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.qualities.length > 0)}.` };
+      yield {
+        message: `${who} does not accept 'quality'; it is an OpenAI-only option.`,
+        next_step: context === "preflight"
+          ? "Omit quality only if optional."
+          : `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.qualities.length > 0)}.`,
+      };
+    } else {
+      yield { message: `${who} does not support quality '${args.quality}'.`, next_step: `Choose one of these qualities: ${caps.qualities.join(", ")}.` };
     }
-    return { message: `${who} does not support quality '${args.quality}'.`, next_step: `Choose one of these qualities: ${caps.qualities.join(", ")}.` };
   }
 
   const { complexity } = args;
   if (complexity !== undefined && !caps.complexities.includes(complexity)) {
     const alternatives = modelsWhere((c) => c.complexities.includes(complexity), " or ");
-    return {
+    yield {
       message: `${who} does not accept 'complexity'.`,
-      next_step: alternatives ? `Omit it or use ${alternatives}.` : `Choose a supported complexity: ${COMPLEXITIES.join(", ")}.`,
+      next_step: context === "preflight"
+        ? "Omit complexity only if optional."
+        : alternatives ? `Omit it or use ${alternatives}.` : `Choose a supported complexity: ${COMPLEXITIES.join(", ")}.`,
     };
   }
 
   if (args.temperature !== undefined && !caps.supportsTemperature) {
-    return { message: `${who} does not accept 'temperature'; it is a Gemini-only option.`, next_step: `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.supportsTemperature)}.` };
+    yield {
+      message: `${who} does not accept 'temperature'; it is a Gemini-only option.`,
+      next_step: context === "preflight"
+        ? "Omit temperature only if optional."
+        : `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.supportsTemperature)}.`,
+    };
   }
 
   if (args.transparentBackground && args.outputFormat === "jpeg") {
-    return { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "For a transparent still image, set output_format to 'png' or 'webp' and use a matching output_path. Omit transparent_background only if an opaque result is acceptable." };
+    const pathHint = context === "paid" ? " and use a matching output_path" : "";
+    yield {
+      message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).",
+      next_step: !caps.supportsTransparentBackground
+        ? transparencyHint
+        : `For a transparent still image, set output_format to 'png' or 'webp'${pathHint}. Omit transparent_background only if an opaque result is acceptable.`,
+    };
   }
 
   if (args.inputImageCount !== undefined && args.inputImageCount > caps.maxInputImages) {
+    const message = `${who} accepts at most ${caps.maxInputImages} input images; ${args.inputImageCount} were given.`;
+    if (context === "preflight") {
+      yield { message, next_step: `Confirm whether input_count can be reduced to ${caps.maxInputImages} or fewer.` };
+      return;
+    }
     const alternative =
       caps.maxInputImages < LIMITS.maxInputImages
         ? `, or use an OpenAI model (up to ${LIMITS.maxInputImages})`
         : "";
-    return { message: `${who} accepts at most ${caps.maxInputImages} input images; ${args.inputImageCount} were given.`, next_step: `Remove images${alternative}.` };
+    yield { message, next_step: `Remove images${alternative}.` };
   }
-
-  return null;
 }
 
 /**

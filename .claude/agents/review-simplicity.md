@@ -30,7 +30,7 @@ Follow `.claude/agents/REVIEW-PROTOCOL.md` (read it first). Lens-specifics on to
 2. **Interface complexity that outgrew its use.** A parameter only one caller sets; a config field nothing reads; an option threaded through three layers for one branch. Count the call sites.
 3. **Dead scaffolding.** Helpers, types, exports, intermediate variables left from how the code was BUILT rather than what it needs to BE. (This repo has shed several already: `toDataUrl`, duplicate output interfaces, an unused enum member.)
 4. **Premature abstraction.** A generic, a base helper, or an indirection introduced for one or two cases that would read more simply inlined. Elegance must be earned.
-5. **Cross-piece inconsistency.** The same concept named, structured, or handled two ways (error shapes, return shapes, naming between the two tools).
+5. **Cross-piece inconsistency.** The same concept named, structured, or handled two ways (error shapes, return shapes, naming between the two paid tools).
 6. **Needless state / indirection.** Values threaded where they could be computed locally; a multi-step dance that collapses to a direct call.
 7. **Data shapes that obscure the invariant.** Needless optionals forcing `undefined` handling at every consumer; casts where a typed shape would delete branches; the same three fields travelling together — a type waiting to be born, flagged only when bundling deletes real noise at multiple sites.
 8. **Complexity moved, not deleted.** A refactor that rearranges the same concepts with the same branch count. Name the concrete reframing that makes branches disappear, or it isn't a finding.
@@ -39,7 +39,7 @@ Follow `.claude/agents/REVIEW-PROTOCOL.md` (read it first). Lens-specifics on to
 
 ## What NOT to Flag (lens-specific — on top of the protocol's list)
 
-- Faithful mirroring between the two tools — deviation FROM the mirror is the finding.
+- Faithful mirroring between the two paid tools — deviation FROM the mirror is the finding.
 - Indirection with a recorded reason (the `numImages`-outside-the-service decision).
 - Internal seams used only by a module's own tests.
 

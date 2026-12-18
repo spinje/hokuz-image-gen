@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ generate: vi.fn(), edit: vi.fn() }));
 vi.mock("../../providers/index.js", async (original) => ({
   ...await original<typeof import("../../providers/index.js")>(), generateImage: mocks.generate, editImage: mocks.edit,
 }));
-vi.mock("../../services/image-preview.js", () => ({ createImagePreview: vi.fn(), PreviewUnavailable: class extends Error {} }));
+vi.mock("../../services/image-preview.js", () => ({ inspectImage: vi.fn(), PreviewUnavailable: class extends Error {} }));
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it.each(["gemini-3.1-flash-image", "gpt-image-2.6-flare"])("rejects missing credentials for %s before reading edit inputs", async (model) => {

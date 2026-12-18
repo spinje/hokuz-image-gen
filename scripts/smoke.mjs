@@ -117,6 +117,21 @@ async function main() {
   });
   await client.connect(transport);
 
+  await step("local comparison of three wide transparent outputs", async () => {
+    const plan = await client.callTool({
+      name: "hokuz_preflight_image",
+      arguments: {
+        operation: "generate", compare_models: true, num_images: 3, resolution: "2K",
+        aspect_ratio: "16:9", output_format: "png", transparent_background: true,
+      },
+    });
+    const rows = plan.structuredContent?.results;
+    assert(rows?.length === 5, "expected five model alternatives");
+    assert(rows.slice(0, 3).every(row => row.status === "incompatible"), "Gemini cannot provide transparency");
+    assert(rows.slice(3).every(row => row.status === "compatible" && row.expected_size === "2736x1536" &&
+      row.output_only_usd_batch === 0.14382), "incorrect OpenAI batch estimate");
+  });
+
   let geminiImage;
   if (HAS_GEMINI) {
     await step("Gemini Lite generate 1K 4:3", async () => {
@@ -237,7 +252,10 @@ async function main() {
       assert(file.endsWith(".png"), `expected a .png file, got ${file}`);
       const bytes = await fs.readFile(file);
       assert(bytes.subarray(0, 8).equals(PNG_SIGNATURE), `${file} is not a PNG`);
+      const measured = out.images[0].transparency;
       const alpha = out.images[0].preview?.alpha;
+      assert(measured?.status === "nonopaque_visible" && measured.min === alpha?.min && measured.max === alpha?.max,
+        "automatic and preview alpha must agree");
       assert(alpha?.has_channel && alpha.min === 0 && alpha.max > 0, out.images[0].preview_warning ?? "expected transparent and visible pixels");
       return file;
     });

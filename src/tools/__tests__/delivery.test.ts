@@ -13,7 +13,7 @@ vi.mock("../../providers/index.js", async (original) => ({
   ...await original<typeof import("../../providers/index.js")>(), requireProviderKey: vi.fn(), generateImage: mocks.generate, editImage: mocks.edit,
 }));
 vi.mock("../../services/image-preview.js", () => ({
-  createImagePreview: mocks.preview, PreviewUnavailable: class extends Error {},
+  inspectImage: mocks.preview, PreviewUnavailable: class extends Error {},
 }));
 const image = { data: Buffer.from("image bytes").toString("base64"), mimeType: "image/jpeg" };
 const response = { images: [image], usage: { estimatedCostUsd: 0.02, costBasis: "per_image" } };

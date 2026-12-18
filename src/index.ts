@@ -5,6 +5,7 @@
  *
  * Tools:
  * - hokuz_generate_image: Generate images from text prompts
+ * - hokuz_preflight_image: Check settings and estimate output cost locally
  * - hokuz_edit_image: Edit existing images using text instructions
  *
  * Environment Variables:
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
     `Providers enabled: ${providers.map(providerLabel).join(", ")}`
   );
   console.error("Tools available:");
+  console.error("  - hokuz_preflight_image: Check settings and estimate output cost locally");
   console.error("  - hokuz_generate_image: Generate images from text prompts");
   console.error("  - hokuz_edit_image: Edit images using text instructions");
 }

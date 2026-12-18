@@ -1,15 +1,23 @@
 # hokuz-image-gen
 
-An MCP (Model Context Protocol) server for generating and editing images using Google's Gemini image models via the [Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) and OpenAI's GPT Image 2.6 models via the [Images API](https://developers.openai.com/api/docs/guides/image-generation). Both tools accept an optional `model` parameter; the default is `gemini-3.1-flash-image` (Nano Banana 2).
+An MCP (Model Context Protocol) server for generating and editing images using Google's Gemini image models via the [Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) and OpenAI's GPT Image 2.6 models via the [Images API](https://developers.openai.com/api/docs/guides/image-generation). All three tools accept an optional `model` parameter; the default is `gemini-3.1-flash-image` (Nano Banana 2).
 
+- [New in 3.1](#new-in-31)
 - [Upgrading to 3.0](#upgrading-to-30)
 - [Features](#features)
 - [Models](#models)
 - [Performance & cost](#performance--cost)
 - [Prerequisites](#prerequisites) · [Installation](#installation) · [Configuration](#configuration)
 - [Usage](#usage)
-- [Tools](#tools) — [`hokuz_generate_image`](#hokuz_generate_image) · [`hokuz_edit_image`](#hokuz_edit_image)
+- [Tools](#tools) — [`hokuz_preflight_image`](#hokuz_preflight_image) · [`hokuz_generate_image`](#hokuz_generate_image) · [`hokuz_edit_image`](#hokuz_edit_image)
 - [Troubleshooting](#troubleshooting)
+
+## New in 3.1
+
+- [Check settings and output prices](#hokuz_preflight_image) for a single model or compare all five without submitting a paid request.
+- [Check the original alpha range](#optional-inline-previews) automatically on explicit transparency requests. This adds local decoding. Inline JPEG previews remain optional.
+
+Existing generation and edit arguments still work. Run `npm ci` and `npm run build`, restart the server and refresh the client's tool list.
 
 ## Upgrading to 3.0
 
@@ -20,17 +28,18 @@ An MCP (Model Context Protocol) server for generating and editing images using G
 | `gpt-image-2.5-flare` | `gpt-image-2.6-flare` |
 | `gpt-image-2.5-sunburst` | `gpt-image-2.6-sunburst` |
 
-Run `npm ci` and `npm run build` from the updated checkout. Restart the server and refresh the MCP tool list. Both tools reject the previous IDs during input validation, before reading images or sending a paid request. Gemini model IDs and the default model are unchanged.
+Run `npm ci` and `npm run build` from the updated checkout. Restart the server and refresh the MCP tool list. All tools reject the previous IDs during input validation, before reading images or sending a paid request. Gemini model IDs and the default model are unchanged.
 
 Budget for more output tokens at low and medium quality. For a 1024×1024 image at medium quality, estimated output cost rose from about $0.013 to $0.043. See [performance and cost](#performance--cost). If you need to roll back, restore the 2.3.1 checkout and lockfile, reinstall and rebuild, then switch clients back to the previous IDs and remove `complexity`.
 
-Two preflight checks protect paid requests. OpenAI prompts are limited to 32,000 characters for both [generation](https://developers.openai.com/api/reference/resources/images/methods/generate) and [editing](https://developers.openai.com/api/reference/resources/images/methods/edit). The local Gemini ceiling remains 50,000. Hokuz counts Unicode code points and never truncates the text. OpenAI edit uploads encode each line break as two characters (CRLF). A 32,000-character edit with one LF becomes 32,001 on upload, so shorten it by one character. Text-only generation preserves the original line breaks.
+Paid requests still validate the prompt and output path. OpenAI prompts are limited to 32,000 characters for both [generation](https://developers.openai.com/api/reference/resources/images/methods/generate) and [editing](https://developers.openai.com/api/reference/resources/images/methods/edit). The local Gemini ceiling remains 50,000. Hokuz counts Unicode code points and never truncates the text. OpenAI edit uploads encode each line break as two characters (CRLF). A 32,000-character edit with one LF becomes 32,001 on upload, so shorten it by one character. Text-only generation preserves the original line breaks.
 
 Hokuz saves still images. A filename ending in `.svg` or `.gif` without an explicit `output_format` now fails before any provider request. If the goal is a vector file or animation, use a tool that can export it. If a raster image is acceptable, choose a supported filename such as `poster.jpg`. Explicit `output_format: "png"` on OpenAI still replaces the filename extension, so `poster.svg` becomes `poster.png`. Directories named `assets.gif` and paths ending in a slash retain directory behavior. GIF input on Gemini remains supported.
 
 ## Features
 
 - **Two providers, one tool set**: Google's Nano Banana (Gemini) models and OpenAI's GPT Image 2.6 models, selected with `model` (see the [model table](#models) below)
+- **Local planning** with [`hokuz_preflight_image`](#hokuz_preflight_image) checks settings and estimates output cost without generating an image.
 - **Text-to-Image Generation**: Create images from detailed text prompts
 - **Image Editing**: Modify existing images with natural language instructions
 - **Style Transfer**: Apply artistic styles from reference images
@@ -42,7 +51,7 @@ Hokuz saves still images. A filename ending in `.svg` or `.gif` without an expli
 
 ## Models
 
-Select a model with the optional `model` parameter on either tool. The default is `gemini-3.1-flash-image`. Gemini models output **JPEG only**; OpenAI models output **JPEG, PNG or WebP**. All five share the same tool interface — capability differences are validated before any API call.
+Select a model with the optional `model` parameter on any tool. The default is `gemini-3.1-flash-image`. Gemini models output **JPEG only**; OpenAI models output **JPEG, PNG or WebP**. All five share the same tool interface — capability differences are validated before any API call.
 
 | Model ID | Provider | Name | Best for | Resolutions | Extreme aspect ratios | Speed¹ | Cost²/image |
 |----------|----------|------|----------|-------------|-----------------------|--------|-------------|
@@ -56,7 +65,7 @@ OpenAI models accept `quality`, `complexity` and `transparent_background`. **Qua
 
 OpenAI pixel size is derived from `aspect_ratio` + `resolution` (`1K` ≈ 1 megapixel, `2K` ≈ 4), with each edge rounded to a multiple of 16. Aspect ratios are targets: OpenAI rounding and Gemini output can produce different file ratios; see [Output sizes](#output-sizes). Gemini models accept `temperature` and reject `quality`, `complexity` and transparent output. OpenAI models reject `temperature`. Input images: Gemini takes up to 14 at 7 MB each (jpeg/png/webp/gif/heic/heif), OpenAI up to 16 at 50 MB each (jpeg/png/webp only).
 
-**Transparent deliverables** require OpenAI with PNG or WebP. No supported model combines transparency with 0.5K, 4K, 1:4, 4:1, 1:8 or 8:1. Explain the conflict and confirm which requirement can change before making a paid request. To verify transparency, request `include_preview: true` together with `transparent_background: true` on the first call. [Read the original alpha values](#optional-inline-previews) or inspect the saved file.
+**Transparent deliverables** require OpenAI with PNG or WebP. No supported model combines transparency with 0.5K, 4K, 1:4, 4:1, 1:8 or 8:1. Explain the conflict and confirm which requirement can change before making a paid request. Set `transparent_background: true` and [read the automatic alpha check](#optional-inline-previews) in `images[].transparency`. Request a preview only when useful for visual inspection.
 
 ## Output sizes
 
@@ -147,7 +156,7 @@ export GOOGLE_API_KEY="your-api-key-here"
 export OPENAI_API_KEY="your-api-key-here"
 ```
 
-The server refuses to start with no key at all. With only one key it still starts and serves both tools; a model belonging to the missing provider fails with an error naming the variable to set.
+The server refuses to start with no key at all. With only one key it still starts and serves all three tools. Preflight can assess any listed model. Generation and editing require the selected provider’s key and name the missing variable on failure.
 
 ## Usage
 
@@ -200,9 +209,41 @@ The server runs via stdio transport. You usually do not need to run this command
 
 ## Tools
 
-Both tool descriptions and the server instructions are kept within Claude Code's 2,048-character limit (a test enforces it), so rules about a single parameter live in that parameter's schema description, which clients receive in full. The server instructions, which Claude Code shows before a tool's schema is loaded, point callers at URL inputs and at the `settings` a result reports.
+All three tool descriptions and the server instructions are kept within Claude Code's 2,048-character limit (a test enforces it), so rules about a single parameter live in that parameter's schema description, which clients receive in full. The server instructions, which Claude Code shows before a tool's schema is loaded, point callers at URL inputs and at the `settings` a result reports.
 
 For callers using `functions.exec` and `ALL_TOOLS`, the optional [discovery guide](guides/caller-discovery.md) shows how to inspect the needed tool without printing overlapping metadata. Give the guide to the caller explicitly; installing this server does not apply it automatically.
+
+### hokuz_preflight_image
+
+Use this optional, read-only tool for a quote or a compatibility check. Skip it when a supported paid action is already clear and authorized. The check never creates an image, reserves a slot or authorizes spending. It checks no credentials, prompts, files or URLs. A compatible request still needs to pass the paid tool's checks.
+
+| Input | Meaning |
+|---|---|
+| `operation` | Required. Choose `generate` or `edit`. |
+| `model` | [Model ID](#models), default `gemini-3.1-flash-image`. |
+| `compare_models` | Defaults to `false`. Set to `true` and omit `model` to check all models in registry order. |
+| `aspect_ratio`, `resolution` | Generation defaults to 1:1 at 1K. Edits default to auto. OpenAI auto edits require omitting resolution and have unknown size and cost. |
+| `output_format` | Defaults to `jpeg`. Set `png` or `webp` explicitly when you plan to use that filename extension. |
+| `quality`, `complexity`, `temperature`, `transparent_background` | Same provider rules and defaults as [generation](#hokuz_generate_image). |
+| `num_images` | 1–4, default 1. Each image would require an independent request. |
+| `input_count` | Edits only. Defaults to 1. Gemini allows up to 14 and OpenAI up to 16. |
+| `first_input_size` | Only for `edit` with `aspect_ratio: "match_input"`. Use displayed width and height after orientation, e.g. `1200x896`. |
+
+For example, to estimate three wide images, call `hokuz_preflight_image` with
+
+```json
+{"operation":"generate","model":"gpt-image-2.6-flare","aspect_ratio":"16:9","resolution":"2K","num_images":3}
+```
+
+The compatible row predicts 2736×1536 at default medium quality. The estimated **image output** is $0.04794 each and $0.14382 for all three. Text and reference inputs cost extra on each request. Allow headroom. Once authorized, send the same image options to `hokuz_generate_image`, omit `operation` and add `prompt` and `output_path`. For edits pass actual `image_paths` in place of the planning count and dimensions. Keep `match_input` to resolve the target from the file.
+
+To compare transparent options, use `{"operation":"generate","compare_models":true,"output_format":"png","transparent_background":true}`. Expect three incompatible Gemini rows and two compatible OpenAI rows. Each row represents an alternative for the full quantity. Never add their prices. Omitting provider-specific options lets each model apply its defaults. Explicit options remain binding, so `quality: "medium"` excludes Gemini even though medium is the OpenAI default. No model is selected automatically. For a paid call, omit `compare_models` and `operation`, then pass the chosen row’s `model` explicitly.
+
+Read `results` with `requests_per_option` and the edit `input_count`. A `compatible` row gives effective `settings`, `expected_size`, `size_basis`, `output_only_usd_each` and `output_only_usd_batch`. A null field means unknown. OpenAI reports requested pixels. Gemini predicts from measurements where available and can quote a price even without dimensions. For a known matched size, `predicted_aspect_change_pct` compares predicted width/height to the first input. Positive means wider. Check the paid result for actual delivery and usage.
+
+An `incompatible` row lists the detected conflicts in `issue` and suggests a correction in `issue.next_step`. Confirm changes to requirements before spending. A `needs_dimensions` row asks for `first_input_size`. Both are successful checks. Malformed calls return `isError`.
+
+Estimates use the [Gemini standard rates](https://ai.google.dev/gemini-api/docs/pricing) and a local approximation of the [OpenAI 2.6 calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs) at [standard pricing](https://developers.openai.com/api/docs/pricing), checked 18 December 2026. Actual output tokens can vary. These figures cannot guarantee a spending limit.
 
 ### hokuz_generate_image
 
@@ -220,7 +261,7 @@ Generate images from text prompts.
 | `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
 | `quality` | string | No | `"medium"` (OpenAI models) | **OpenAI models only.** `low`, `medium`, `high`, `xhigh`, `max` — see the [cost table](#performance--cost). Rejected on Gemini models |
 | `complexity` | string | No | `"high"` (OpenAI models) | Planning effort. Choose `low`, `medium` or `high` independently of `quality`. Rejected on Gemini models |
-| `transparent_background` | boolean | No | - | For transparency, choose OpenAI and PNG or WebP. To verify it, also set `include_preview: true` on this call. Default is opaque |
+| `transparent_background` | boolean | No | - | For transparency, choose OpenAI and PNG or WebP. Default is opaque. When true, check `images[].transparency` for original alpha or a reason it could not be measured |
 | `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; only displaying the JPEG requires image support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
 | `num_images` | number | No | `1` | Number of images (1-4). Each is a separate request, made one after another, so time and cost scale linearly; each is saved before the next is requested, and a failure stops the batch |
 | `temperature` | number | No | `1.0` (Gemini models) | **Gemini models only.** Creativity (0.0-2.0). Rejected on OpenAI models |
@@ -236,7 +277,7 @@ output_path: ~/images/headshot.jpg
 aspect_ratio: 3:4
 ```
 
-**Returns** (both tools): `{ status, images: [{ path, format, width?, height?, aspect_error_pct?, input_aspect_change_pct?, preview?, preview_warning? }], settings?, issue?: { code, message, next_step }, description?, usage? }`.
+**Returns** (generate and edit): `{ status, images: [{ path, format, width?, height?, aspect_error_pct?, input_aspect_change_pct?, transparency?, preview?, preview_warning? }], settings?, issue?: { code, message, next_step }, description?, usage? }`.
 
 - `complete`: every requested image was saved.
 - `partial`: some images were saved; keep them and read `issue` before requesting only the shortfall.
@@ -281,7 +322,7 @@ Edit existing images using text instructions. Generative edits on either provide
 | `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
 | `quality` | string | No | `"medium"` (OpenAI models) | **OpenAI models only.** `low`, `medium`, `high`, `xhigh`, `max` — see the [cost table](#performance--cost). Rejected on Gemini models |
 | `complexity` | string | No | `"high"` (OpenAI models) | Planning effort. Choose `low`, `medium` or `high` independently of `quality`. Rejected on Gemini models |
-| `transparent_background` | boolean | No | - | For transparency, choose OpenAI and PNG or WebP. To verify it, also set `include_preview: true` on this call. Default is opaque |
+| `transparent_background` | boolean | No | - | For transparency, choose OpenAI and PNG or WebP. Default is opaque. When true, check `images[].transparency` for original alpha or a reason it could not be measured |
 | `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; only displaying the JPEG requires image support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
 | `num_images` | number | No | `1` | Number of variations (1-4). Each is a separate request, made one after another, so time and cost scale linearly; each is saved before the next is requested, and a failure stops the batch |
 | `temperature` | number | No | `1.0` (Gemini models) | **Gemini models only.** Creativity (0.0-2.0). Rejected on OpenAI models |
@@ -319,7 +360,7 @@ The output-root setting controls this MCP's writes. It is not an OS sandbox for 
 
 Edit reference images have a combined **128 MiB input-byte limit**, in addition to each model's per-image limits. Oversized combinations are rejected before contacting the provider; images are never silently resized. Local files must be regular files, with size checked before opening and actual reads bounded in case a file grows. Remote declared lengths and streamed bytes are checked against the remaining budget. This is an input budget, not a total process-memory ceiling.
 
-Each server process admits one generate/edit call at a time, including input loading, saving and previews. Overlapping calls return `SERVER_BUSY` before loading inputs or contacting a provider; wait for the active call to finish before retrying. Calls are not queued. This limit is shared across the two tools, but does not limit how many server processes a client starts.
+Each server process admits one generate/edit call at a time, including input loading, saving, alpha checks and previews. Preflight can run during a paid call. Overlapping calls return `SERVER_BUSY` before loading inputs or contacting a provider; wait for the active call to finish before retrying. Calls are not queued. This limit is shared across the two tools, but does not limit how many server processes a client starts.
 
 Saved filenames are claimed with exclusive creation, including when different processes write to the same directory. Collisions try the next suffix without repeating the provider request, with a maximum of 10,000 candidate names. Other write failures stop immediately.
 
@@ -329,13 +370,24 @@ Public HTTP(S) image URLs remain enabled by default. Every connection and redire
 
 ## Optional inline previews
 
-Set `include_preview: true` on either tool to inspect a reduced image in a client that supports MCP image content. The saved file remains the original provider bytes; its returned path, format, dimensions and cost are unchanged. Previews are derived JPEGs, never replacements for transparent originals. Nonopaque images appear twice, on white (left) and navy (right); opaque images appear once. Fine text, exact layouts and edge quality can still require opening the original.
+With `transparent_background: true`, the server measures alpha after saving all available originals, even when previews are off. Read `images[].transparency` for each file. A `complete` status describes file delivery. Check the evidence separately before claiming the requested transparency was delivered.
+
+| Status | Meaning |
+|---|---|
+| `opaque` | Every pixel is opaque. The request for transparency was unmet. |
+| `invisible` | Every pixel is fully transparent. There is no visible subject. |
+| `nonopaque_visible` | At least one pixel is visible and some opacity is below 255. Only a minimum of 0 proves that any pixel is fully transparent. Uniform translucency can also produce this status. |
+| `unavailable` | Read `reason` and inspect the saved file locally. Keep the original without repeating the paid request. |
+
+For example, `{"status":"nonopaque_visible","has_channel":true,"min":0,"max":254}` confirms fully transparent and visible pixels. Inspect the original to evaluate the background and edges. These extrema cannot show how much of the image is transparent.
+
+Set `include_preview: true` on generate or edit to inspect a reduced image in a client that supports MCP image content. The saved file remains the original provider bytes; its returned path, format, dimensions and cost are unchanged. Previews are derived JPEGs, never replacements for transparent originals. Nonopaque images appear twice, on white (left) and navy (right); opaque images appear once. Fine text, exact layouts and edge quality can still require opening the original.
 
 `images[].preview` identifies the image block by its zero-based `content_index` and reports preview dimensions and original 8-bit alpha extrema. `has_channel` alone does not prove transparency: an opaque PNG can have an alpha channel. A minimum below 255 means some nonopaque pixels. A minimum of 0 confirms fully transparent pixels and a maximum above 0 confirms visible pixels. No alpha channel is reported as effective opacity 255–255. These measurements do not establish a clean cutout or preservation of the reference.
 
 The optional native `sharp` dependency is installed by default on supported platforms. An already-built server can still generate/edit images when optional dependencies are omitted. Building, typechecking or testing this TypeScript checkout requires `sharp` installed, so use the normal install for development. When the decoder is unavailable, requested previews carry a per-image `preview_warning`; inspect the already-saved original instead of repeating a paid call. The same nonfatal notice applies to decoding failures or preview limits. A top-level `issue` describes a delivery shortfall independently.
 
-Preview processing accepts single-frame, 8-bit JPEG/PNG/WebP up to 32 MiB, 25 million pixels and 16,384 pixels on either edge. Each panel fits within 512×512 without upscaling or cropping; a two-panel result is at most 1024×512. Each preview is at most 200 KiB of JPEG (at most four images / 800 KiB before base64 encoding per call). Processing is sequential, with a three-second native timeout per output pipeline, excluding native queue time; original statistics and metadata are bounded by input size/pixels, not that timeout; it is not a total-call deadline. Original generation and saving are not subject to these preview limits. Preview payloads can add client image-token costs; no additional provider request is made.
+Alpha checks and preview processing accept single-frame, 8-bit JPEG/PNG/WebP up to 32 MiB, 25 million pixels and 16,384 pixels on either edge. Each panel fits within 512×512 without upscaling or cropping; a two-panel result is at most 1024×512. Each preview is at most 200 KiB of JPEG (at most four images / 800 KiB before base64 encoding per call). Processing is sequential, with a three-second native timeout per output pipeline, excluding native queue time; original statistics and metadata are bounded by input size/pixels, not that timeout; it is not a total-call deadline. Original generation and saving are not subject to these preview limits. Preview payloads can add client image-token costs; no additional provider request is made.
 
 For callers using `functions.exec`, forward image blocks to the image renderer; do not stringify the full result or print its base64 as text. Replace the illustrative tool name below with the discovered callable tool:
 
@@ -347,7 +399,7 @@ for (const block of result.content) {
 }
 ```
 
-Text-only clients can still read the alpha measurements when `include_preview` is enabled. Otherwise inspect the saved file locally. A request for transparency alone does not verify its delivery.
+Text-only clients can read the automatic check. With previews enabled, both fields share one measurement. A JPEG encoding failure leaves measured alpha available. Without either request, no decoder work runs.
 
 ## Development
 

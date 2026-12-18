@@ -3,7 +3,7 @@ import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import { connectTestClient } from "../../__tests__/harness.js";
-import type { ImagePreview } from "../../services/image-preview.js";
+import type { inspectImage } from "../../services/image-preview.js";
 import { acquireImageOperation } from "../../services/image-operation.js";
 import { runImageTool } from "../image-tool.js";
 
@@ -14,7 +14,7 @@ vi.mock("../../providers/index.js", async (original) => ({
 }));
 // No native decoder is loaded in this suite.
 vi.mock("../../services/image-preview.js", () => ({
-  createImagePreview: mocks.preview, PreviewUnavailable: class extends Error {},
+  inspectImage: mocks.preview, PreviewUnavailable: class extends Error {},
 }));
 
 function deferred<T>() {
@@ -52,7 +52,7 @@ describe("image operation admission", () => {
   it("holds the shared slot through preview work and rejects edit before reading its input", async () => {
     const a = await setup(); const b = await setup();
     mocks.generate.mockResolvedValue(generated);
-    const entered = deferred<void>(); const finish = deferred<ImagePreview>();
+    const entered = deferred<void>(); const finish = deferred<Awaited<ReturnType<typeof inspectImage>>>();
     mocks.preview.mockImplementation(() => { entered.resolve(); return finish.promise; });
     const first = a.client.callTool("hokuz_generate_image", { prompt: "p", output_path: a.output, include_preview: true });
     await entered.promise;
@@ -64,7 +64,8 @@ describe("image operation admission", () => {
       expect(mocks.edit).not.toHaveBeenCalled();
       expect(mocks.generate).toHaveBeenCalledTimes(1);
     } finally {
-      finish.resolve({ data: "YQ==", width: 1, height: 1, background: "original", alpha: { has_channel: false, min: 255, max: 255 } });
+      const alpha = { has_channel: false, min: 255, max: 255 };
+      finish.resolve({ alpha, createPreview: async () => ({ data: "YQ==", width: 1, height: 1, background: "original", alpha }) });
       expect(await first).toMatchObject({ structuredContent: { status: "complete" } });
     }
     expect(await b.client.callTool("hokuz_generate_image", { prompt: "p", output_path: b.output })).toMatchObject({ structuredContent: { status: "complete" } });
@@ -82,7 +83,7 @@ describe("image operation admission", () => {
 
 describe("request cancellation", () => {
   it("forwards cancellation into an active preview while retaining the slot and saved original", async () => {
-    const a = await setup(); const entered = deferred<AbortSignal>(); const finish = deferred<ImagePreview>();
+    const a = await setup(); const entered = deferred<AbortSignal>(); const finish = deferred<Awaited<ReturnType<typeof inspectImage>>>();
     mocks.generate.mockResolvedValue(generated);
     mocks.preview.mockImplementation((_data, _mime, signal: AbortSignal) => {
       entered.resolve(signal);
@@ -103,11 +104,33 @@ describe("request cancellation", () => {
       expect(acquireImageOperation).toThrow("already processing");
     } finally {
       controller.abort();
-      finish.resolve({ data: "YQ==", width: 1, height: 1, background: "original", alpha: { has_channel: false, min: 255, max: 255 } });
+      const alpha = { has_channel: false, min: 255, max: 255 };
+      finish.resolve({ alpha, createPreview: async () => ({ data: "YQ==", width: 1, height: 1, background: "original", alpha }) });
     }
     await vi.waitFor(() => { const release = acquireImageOperation(); release(); });
     expect(mocks.generate).toHaveBeenCalledTimes(1);
     expect(mocks.preview).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps every saved path and stops alpha-only work on cancellation", async () => {
+    const a = await setup();
+    const controller = new AbortController();
+    const produce = vi.fn(async () => generated);
+    mocks.preview.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error("cancelled");
+    });
+    const result = await runImageTool({
+      config: { model: "gpt-image-2.6-flare", outputFormat: "png", transparentBackground: true },
+      outputPath: a.output, requestedCount: 2, signal: controller.signal, produce,
+    });
+    expect(result.structuredContent).toMatchObject({
+      status: "complete", images: ["out.png", "out-2.png"].map(name => ({
+        path: path.join(path.dirname(a.output), name), transparency: { status: "unavailable", reason: "request cancelled" },
+      })),
+    });
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
+    expect(produce).toHaveBeenCalledTimes(2);
   });
 
   it("forwards MCP cancellation to the provider and releases the slot", async () => {

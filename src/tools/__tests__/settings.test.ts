@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { DEFAULTS } from "../../constants.js";
+import { BASE_ASPECT_RATIOS, DEFAULTS, QUALITIES } from "../../constants.js";
 import type { ImageToolOutput } from "../../schemas/output.js";
 import { pngHeader } from "../../__tests__/fixtures.js";
 
@@ -49,6 +49,28 @@ const settingsOf = (result: { structuredContent?: Record<string, unknown> }) =>
   (result.structuredContent as ImageToolOutput).settings;
 const settingsLineOf = (result: Parameters<typeof firstText>[0]) =>
   firstText(result).split("\n").find((line) => line.startsWith("Settings: "));
+
+it("matches every fixed OpenAI forecast to the actual Images API request", async () => {
+  sdk.generate.mockResolvedValue({ data: [{ b64_json: IMG }] });
+  for (const model of ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]) {
+    for (const aspect_ratio of BASE_ASPECT_RATIOS) {
+      for (const resolution of ["1K", "2K"]) {
+        for (const quality of QUALITIES) {
+          const options = { model, aspect_ratio, resolution, quality };
+          const check = await harness.callTool("hokuz_preflight_image", { operation: "generate", ...options });
+          const paid = await harness.callTool("hokuz_generate_image", { prompt: "p", output_path: tmp, ...options });
+          const { expected_size, ...settings } = settingsOf(paid)!;
+          const [request] = sdk.generate.mock.calls.at(-1)!;
+          expect(request).toMatchObject({ model, quality, size: expected_size });
+          expect(check.structuredContent).toMatchObject({
+            results: [{ status: "compatible", settings, expected_size: request.size, output_only_usd_each: expect.any(Number) }],
+          });
+        }
+      }
+    }
+  }
+  expect(sdk.generate).toHaveBeenCalledTimes(200);
+});
 
 describe("settings echo", () => {
   it("echoes the Gemini defaults the request was built with", async () => {

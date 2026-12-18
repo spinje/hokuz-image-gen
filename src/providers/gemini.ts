@@ -246,8 +246,8 @@ export function parseInteraction(
  * the price table does not carry (unreachable: validation guarantees the
  * resolution is supported and `constants.test.ts` guarantees it has a price).
  */
-function imagePriceUsd(config: GeminiRequestConfig): number | undefined {
-  return GEMINI_PRICE_PER_IMAGE_USD[config.model]?.[config.resolution];
+export function estimateOutputUsd(config: GenerationConfig): number | undefined {
+  return GEMINI_PRICE_PER_IMAGE_USD[config.model]?.[effectiveConfig(config).resolution];
 }
 
 /**
@@ -273,7 +273,7 @@ export async function generateImage(
   } catch (error) {
     handleApiError(error, config.model, signal);
   }
-  return parseInteraction(interaction, imagePriceUsd(request));
+  return parseInteraction(interaction, estimateOutputUsd(request));
 }
 
 /**
@@ -311,7 +311,7 @@ export async function editImage(
   } catch (error) {
     handleApiError(error, config.model, signal);
   }
-  return parseInteraction(interaction, imagePriceUsd(request));
+  return parseInteraction(interaction, estimateOutputUsd(request));
 }
 
 /**

@@ -126,6 +126,28 @@ export function expectedSize(config: GenerationConfig): string | undefined {
   return size === "auto" ? undefined : size;
 }
 
+// Calibrated against the 2.6 calculator on 2026-12-18. Never substitute this
+// prediction for usage returned by the API.
+// https://developers.openai.com/api/docs/guides/image-generation#calculating-costs
+export function estimateOutputTokens(size: string, quality: Quality): number {
+  const [width, height] = size.split("x").map(Number);
+  const long = { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }[quality];
+  const short = long * Math.min(width, height) / Math.max(width, height);
+  const floor = Math.floor(short);
+  const rounded = short - floor === 0.5 ? floor + floor % 2 : Math.round(short);
+  const base = Math.ceil(long * rounded * (2_000_000 + width * height) / 4_000_000);
+  const multiplier = quality === "low" ? 4.2 : quality === "medium" ? 3.3 : 1;
+  return Math.ceil(base * multiplier);
+}
+
+export function estimateOutputUsd(config: GenerationConfig): number | undefined {
+  if (config.model !== "gpt-image-2.6-flare" && config.model !== "gpt-image-2.6-sunburst") return undefined;
+  const size = expectedSize(config);
+  if (!size) return undefined;
+  const tokens = estimateOutputTokens(size, effectiveConfig(config).quality);
+  return tokens * OPENAI_PRICE_PER_MILLION_TOKENS.imageOutput / 1_000_000;
+}
+
 /**
  * The request fields both images.generate and images.edit share.
  *

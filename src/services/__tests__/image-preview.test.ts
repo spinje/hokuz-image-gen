@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import sharp from "sharp";
-import { createImagePreview } from "../image-preview.js";
+import { inspectImage } from "../image-preview.js";
 
-const preview = (bytes: Buffer, mime = "image/png") => createImagePreview(bytes.toString("base64"), mime);
+const preview = (bytes: Buffer, mime = "image/png") => inspectImage(bytes.toString("base64"), mime).then(image => image.createPreview());
 const pixel = (data: Buffer, width: number, x: number, y: number) => [...data.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)];
 
 describe("bounded image preview", () => {
@@ -47,7 +47,7 @@ describe("bounded image preview", () => {
   });
 
   it("rejects byte overflow before decoding", async () => {
-    await expect(createImagePreview("A".repeat(4 * Math.ceil(32 * 1024 * 1024 / 3) + 1), "image/jpeg")).rejects.toThrow("32 MiB");
+    await expect(inspectImage("A".repeat(4 * Math.ceil(32 * 1024 * 1024 / 3) + 1), "image/jpeg")).rejects.toThrow("32 MiB");
   });
 
   it("rejects signature mismatch, non-8-bit pixels and animated output", async () => {

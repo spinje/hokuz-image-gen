@@ -26,7 +26,7 @@ vi.mock("openai", async (importOriginal) => {
 
 vi.stubEnv("OPENAI_API_KEY", "test-key");
 
-const { editImage, expectedSize, generateImage, openaiSize } = await import("../openai.js");
+const { editImage, estimateOutputTokens, expectedSize, generateImage, openaiSize } = await import("../openai.js");
 
 const IMG_A = Buffer.from("image-a").toString("base64");
 const IMG_B = Buffer.from("image-b").toString("base64");
@@ -55,6 +55,21 @@ function apiError(status: number, body: Record<string, unknown>) {
 beforeEach(() => {
   generateMock.mockReset();
   editMock.mockReset();
+});
+
+describe("GPT Image 2.6 calculator estimates", () => {
+  it.each([
+    ["1024x1024", "low", 824],
+    ["1024x1024", "medium", 1449],
+    ["1024x1024", "high", 1756],
+    ["1024x1024", "xhigh", 3122],
+    ["1024x1024", "max", 7024],
+    ["1360x768", "medium", 845],
+    ["1536x2736", "low", 941],
+    ["1024x672", "low", 454], // short side 10.5 rounds to 10
+  ] as const)("estimates %s at %s", (size, quality, tokens) => {
+    expect(estimateOutputTokens(size, quality)).toBe(tokens);
+  });
 });
 
 describe("openaiSize", () => {

@@ -34,7 +34,7 @@ const TOOL_DESCRIPTION = `Generate still images from text with Gemini (Nano Bana
 ${MODEL_GUIDE}
 
 Examples:
-- Sticker: model="gpt-image-2.6-flare", transparent_background=true, include_preview=true, output_path="~/stickers/logo.png"
+- Sticker: model="gpt-image-2.6-flare", transparent_background=true, output_path="~/stickers/logo.png"
 - Poster with text: model="gpt-image-2.6-sunburst", quality="high", aspect_ratio="2:3"`;
 
 /**

@@ -14,10 +14,11 @@ import {
   type ImageModel,
   type Resolution,
 } from "../constants.js";
-import { createImagePreview, PreviewUnavailable } from "../services/image-preview.js";
+import { inspectImage, PreviewUnavailable } from "../services/image-preview.js";
 import { throwIfImageCancelled } from "../services/image-operation.js";
 import type { ImageToolOutput } from "../schemas/output.js";
-import { effectiveConfig, expectedSize } from "../providers/index.js";
+import { ratioChangePct, requestSettings } from "../services/image-settings.js";
+import { expectedSize } from "../providers/index.js";
 import { saveBase64Image } from "../services/file-utils.js";
 import {
   ErrorType,
@@ -57,7 +58,7 @@ export const MODEL_GUIDE = `Models (Gemini estimates per 1K image)
 - gpt-image-2.6-sunburst for detailed layouts and precise edits.
 - OpenAI quality levels are low, medium (default), high, xhigh and max. See quality for cost estimates. Use complexity to control planning.
 Gemini outputs jpeg only. OpenAI outputs jpeg, png or webp, including transparent PNG/WebP at 1K or 2K. No transparency with 4K, 0.5K, 1:4, 4:1, 1:8 or 8:1.
-To verify transparency, set transparent_background=true and include_preview=true on the first call.`;
+With transparent_background=true read images[].transparency. Use include_preview=true for a visual check.`;
 
 /** Annotations shared by both tools (same file-writing, never-overwriting behaviour). */
 export const IMAGE_TOOL_ANNOTATIONS = {
@@ -119,22 +120,15 @@ function settingsOutput(
   config: GenerationConfig,
   matchedInput: ImageToolRun["matchedInput"]
 ): NonNullable<ImageToolOutput["settings"]> {
-  const sent = effectiveConfig(config);
+  const settings = requestSettings(config);
   const size = expectedSize(config);
   return {
-    model: sent.model,
-    aspect_ratio: sent.aspectRatio ?? "auto",
-    ...(matchedInput && sent.aspectRatio && {
+    ...settings,
+    ...(matchedInput && settings.aspect_ratio !== "auto" && {
       matched_input_size: `${matchedInput.width}x${matchedInput.height}`,
-      match_error_pct: aspectErrorPct(sent.aspectRatio, matchedInput.width, matchedInput.height),
+      match_error_pct: aspectErrorPct(settings.aspect_ratio, matchedInput.width, matchedInput.height),
     }),
-    ...(sent.resolution !== undefined && { resolution: sent.resolution }),
     ...(size !== undefined && { expected_size: size }),
-    output_format: sent.outputFormat,
-    ...(sent.quality !== undefined && { quality: sent.quality }),
-    ...(sent.complexity !== undefined && { complexity: sent.complexity }),
-    ...(sent.temperature !== undefined && { temperature: sent.temperature }),
-    ...(sent.transparentBackground !== undefined && { transparent_background: sent.transparentBackground }),
   };
 }
 
@@ -150,10 +144,6 @@ function aspectErrorPct(aspectRatio: AspectRatio, width: number, height: number)
   return ratioChangePct(width / height, w / h);
 }
 
-function ratioChangePct(actual: number, reference: number): number {
-  return Math.round((actual / reference - 1) * 10_000) / 100;
-}
-
 /** "+0.63%", "-3.83%": an aspect error as both text lines print it. */
 function signedPct(pct: number): string {
   return `${pct > 0 ? "+" : ""}${pct}%`;
@@ -165,7 +155,7 @@ export async function runImageTool({
 }: ImageToolRun): Promise<CallToolResult> {
   const { outputFormat } = config;
   const outputImages: ImageToolOutput["images"] = [];
-  const previewInputs: GeneratedImage[] = [];
+  const inspectionInputs: GeneratedImage[] = [];
   const descriptions: string[] = [];
   const usages: UsageReport[] = [];
   let completedRequests = 0;
@@ -206,7 +196,7 @@ export async function runImageTool({
             input_aspect_change_pct: ratioChangePct(image.width / image.height, matchedInput.width / matchedInput.height),
           }),
         });
-        if (includePreview) previewInputs.push(image);
+        if (includePreview || config.transparentBackground) inspectionInputs.push(image);
         savedFromResponse++;
       }
     } catch (error) {
@@ -220,30 +210,37 @@ export async function runImageTool({
     }
   }
 
-  // Save all originals first. Preview failure must never lose a paid result.
+  // Save every original before inspecting any of them.
   const previewContent: CallToolResult["content"] = [];
-  if (includePreview) {
-    for (let i = 0; i < outputImages.length; i++) {
-      const saved = outputImages[i];
-      try {
-        throwIfImageCancelled(signal);
-        const { data, ...preview } = await createImagePreview(previewInputs[i].data, previewInputs[i].mimeType, signal);
-        throwIfImageCancelled(signal);
-        // One summary precedes previewContent; each label precedes its image.
-        saved.preview = { ...preview, content_index: previewContent.length + 2 };
-        const background = preview.background === "white_and_navy"
-          ? "White background left; navy right."
-          : "Original opaque appearance.";
-        previewContent.push({
-          type: "text",
-          text: `Derived JPEG preview for ${saved.path} (${preview.width}x${preview.height}). ${background} ` +
-            `Original alpha: channel ${preview.alpha.has_channel ? "present" : "absent"}, min ${preview.alpha.min}, max ${preview.alpha.max} ` +
-            "(0 transparent; 255 opaque). Saved original unchanged; inspect the original for fine detail. " +
-            "This preview does not establish clean edges or preservation.",
-        }, { type: "image", mimeType: "image/jpeg", data });
-      } catch (error) {
-        const reason = signal?.aborted ? "request cancelled"
-          : error instanceof PreviewUnavailable ? error.message : "image decoding or processing failed";
+  for (const [i, image] of inspectionInputs.entries()) {
+    const saved = outputImages[i];
+    try {
+      throwIfImageCancelled(signal);
+      const { alpha, createPreview } = await inspectImage(image.data, image.mimeType, signal);
+      if (config.transparentBackground) {
+        const status = alpha.min === 255 ? "opaque" : alpha.max === 0 ? "invisible" : "nonopaque_visible";
+        saved.transparency = { status, ...alpha };
+      }
+      if (!includePreview) continue;
+      const { data, ...preview } = await createPreview();
+      throwIfImageCancelled(signal);
+      // One summary precedes previewContent; each label precedes its image.
+      saved.preview = { ...preview, content_index: previewContent.length + 2 };
+      const background = preview.background === "white_and_navy"
+        ? "White background left; navy right."
+        : "Original opaque appearance.";
+      previewContent.push({
+        type: "text",
+        text: `Derived JPEG preview for ${saved.path} (${preview.width}x${preview.height}). ${background} ` +
+          `Original alpha: channel ${alpha.has_channel ? "present" : "absent"}, min ${alpha.min}, max ${alpha.max} ` +
+          "(0 transparent; 255 opaque). Saved original unchanged; inspect the original for fine detail. " +
+          "This preview does not establish clean edges or preservation.",
+      }, { type: "image", mimeType: "image/jpeg", data });
+    } catch (error) {
+      const reason = signal?.aborted ? "request cancelled"
+        : error instanceof PreviewUnavailable ? error.message : "image decoding or processing failed";
+      if (config.transparentBackground && !saved.transparency) saved.transparency = { status: "unavailable", reason };
+      if (includePreview) {
         saved.preview_warning = `Preview unavailable: ${reason}. Original saved successfully; inspect ${saved.path} without repeating the image request.`;
       }
     }
@@ -284,11 +281,11 @@ function formatImageResult(
   const { images, issue, usage } = output;
   const count = requestedCount === undefined ? "" : ` of ${requestedCount} requested`;
   const lines = [`${output.status}: ${images.length}${count} image(s) saved.`];
-  for (const image of images) lines.push(imageLine(image, output.settings));
-  if (output.settings) lines.push(settingsLine(output.settings, images.some((image) => image.width && image.height)));
-  if (output.settings?.transparent_background && images.some(image => !image.preview && !image.preview_warning)) {
-    lines.push("Transparency requested but unverified. Inspect the saved file's alpha channel without repeating the paid request.");
+  for (const image of images) {
+    lines.push(imageLine(image, output.settings));
+    if (image.transparency) lines.push(transparencyLine(image.transparency));
   }
+  if (output.settings) lines.push(settingsLine(output.settings, images.some((image) => image.width && image.height)));
   if (issue) lines.push(`\n${issue.message}`, `Next step: ${issue.next_step}`);
   if (usage) {
     const counts = [
@@ -306,6 +303,17 @@ function formatImageResult(
     structuredContent: output,
     ...(output.status === "failed" && { isError: true }),
   };
+}
+
+function transparencyLine(value: NonNullable<ImageToolOutput["images"][number]["transparency"]>): string {
+  if (value.status === "unavailable") {
+    return `Alpha unavailable (${value.reason}). Inspect the saved file without repeating the paid request.`;
+  }
+  const range = `Original alpha ${value.min}–${value.max} (channel ${value.has_channel ? "present" : "absent"}). `;
+  if (value.status === "opaque") return range + "Transparency request unmet. The image is fully opaque.";
+  if (value.status === "invisible") return range + "No visible pixels. The image is fully transparent.";
+  return range + (value.min === 0 ? "Fully transparent and visible pixels detected." : "No fully transparent pixels. Some pixels are translucent.") +
+    " Alpha alone cannot identify the subject. Inspect the original for background and edge quality.";
 }
 
 /** The text twin of structured `settings`: same fields, same omissions. */

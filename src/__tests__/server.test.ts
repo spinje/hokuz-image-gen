@@ -22,6 +22,11 @@ afterEach(async () => {
   await harness.close();
 });
 
+async function paidTools() {
+  const { tools } = await harness.client.listTools();
+  return tools.filter(tool => tool.name === "hokuz_generate_image" || tool.name === "hokuz_edit_image");
+}
+
 describe("published tool contract", () => {
   it("reports the server name and version from package.json to clients", async () => {
     const pkg = createRequire(import.meta.url)("../../package.json") as {
@@ -31,13 +36,33 @@ describe("published tool contract", () => {
     expect(harness.client.getServerVersion()).toEqual({ name: pkg.name, version: pkg.version });
   });
 
-  it("registers exactly the two hokuz_ tools with non-destructive, open-world annotations", async () => {
+  it("registers a local settings check separately from the paid image tools", async () => {
     const { tools } = await harness.client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "hokuz_edit_image",
       "hokuz_generate_image",
+      "hokuz_preflight_image",
     ]);
-    for (const tool of tools) {
+    const check = tools.find(t => t.name === "hokuz_preflight_image")!;
+    expect(check.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(check.description).toContain("exclude");
+    expect(check.inputSchema.required).toEqual(["operation"]);
+    expect(check.inputSchema.additionalProperties).toBe(false);
+    const fields = check.inputSchema.properties as Record<string, { default?: unknown }>;
+    expect(Object.keys(fields).sort()).toEqual([
+      "aspect_ratio", "compare_models", "complexity", "first_input_size", "input_count", "model", "num_images",
+      "operation", "output_format", "quality", "resolution", "temperature", "transparent_background",
+    ]);
+    expect(fields.model).toMatchObject({ enum: IMAGE_MODELS });
+    expect(Object.fromEntries(Object.entries(fields).filter(([, field]) => "default" in field)
+      .map(([key, field]) => [key, field.default]))).toEqual({ compare_models: false, num_images: 1, output_format: "jpeg" });
+    expect(Object.keys(check.outputSchema!.properties!).sort()).toEqual([
+      "input_count", "operation", "requests_per_option", "results", "scope",
+    ]);
+  });
+
+  it("preserves paid delivery fields and non-destructive open-world annotations", async () => {
+    for (const tool of await paidTools()) {
       expect(tool.description).toBeTruthy();
       // Output items are always saved files: path and format, nothing optional.
       const outputProperties = (
@@ -59,6 +84,7 @@ describe("published tool contract", () => {
         "path",
         "preview",
         "preview_warning",
+        "transparency",
         "width",
       ]);
       // usage is what a caller quotes back as "this cost $X", so its shape is
@@ -122,7 +148,7 @@ describe("published tool contract", () => {
     // are hand-maintained and drift apart silently. This is the mechanical half
     // of keeping them in sync: a model or quality added to the registry without
     // a word about it in the text the caller reads fails here.
-    const { tools } = await harness.client.listTools();
+    const tools = await paidTools();
     expect(tools).toHaveLength(2);
 
     for (const tool of tools) {
@@ -143,9 +169,10 @@ describe("published tool contract", () => {
       expect(tool.description).toContain("Gemini outputs jpeg only");
       expect(tool.description).toMatch(/OpenAI outputs jpeg, png or webp, including transparent/);
       expect(tool.description).toContain("include_preview=true");
+      expect(tool.description).toContain("images[].transparency");
       expect(tool.description).toContain("No transparency with 4K, 0.5K, 1:4, 4:1, 1:8 or 8:1");
       const fields = tool.inputSchema.properties as Record<string, { description: string }>;
-      expect(fields.transparent_background.description).toContain("include_preview=true");
+      expect(fields.transparent_background.description).toContain("images[].transparency");
       expect(fields.include_preview.description).toContain("preview.alpha.min");
       expect(fields.include_preview.description).toContain("255");
     }
@@ -157,7 +184,7 @@ describe("published tool contract", () => {
     const listFor = (model: ImageModel) => IMAGE_MODEL_CAPABILITIES[model].aspectRatios
       .map((aspectRatio) => `${aspectRatio} ${expectedSize({ model, aspectRatio, resolution: "1K", outputFormat: "jpeg" })}`)
       .join(", ");
-    const { tools } = await harness.client.listTools();
+    const tools = await paidTools();
     expect(tools).toHaveLength(2);
     for (const tool of tools) {
       const aspect = (tool.inputSchema.properties as Record<string, { description?: string }>).aspect_ratio.description;
@@ -172,14 +199,17 @@ describe("published tool contract", () => {
     }
   });
 
-  it("fits both descriptions and the server instructions within Claude Code's cap", async () => {
+  it("fits all descriptions and the server instructions within Claude Code's cap", async () => {
     const { tools } = await harness.client.listTools();
-    expect(tools).toHaveLength(2);
+    expect(tools).toHaveLength(3);
     for (const tool of tools) {
       expect(tool.description!.length).toBeLessThanOrEqual(CLAUDE_CODE_TEXT_CAP);
     }
     // Shown before any tool schema is loaded: the URL guidance must be in it.
     const instructions = harness.client.getInstructions();
+    expect(instructions).toContain("hokuz_preflight_image");
+    expect(instructions).toContain("compare_models=true");
+    expect(instructions).toContain("images[].transparency");
     expect(instructions).toContain("image_paths");
     expect(instructions).toContain("HTTP(S)");
     expect(instructions).toContain("do not download");
@@ -192,7 +222,7 @@ describe("published tool contract", () => {
   });
 
   it("publishes the prompt ceilings and file format exceptions on both tools", async () => {
-    const { tools } = await harness.client.listTools();
+    const tools = await paidTools();
     for (const tool of tools) {
       const fields = tool.inputSchema.properties as Record<string, { description: string; maxLength?: number }>;
       expect(fields.prompt.maxLength).toBe(50_000);
@@ -209,7 +239,7 @@ describe("published tool contract", () => {
     // in Zod -> JSON Schema conversion (e.g. after a Zod major bump) that drops
     // defaults or marks defaulted fields required would silently change how
     // models call the tool.
-    const { tools } = await harness.client.listTools();
+    const tools = await paidTools();
     const generate = tools.find((t) => t.name === "hokuz_generate_image")!;
     const props = generate.inputSchema.properties as Record<
       string,

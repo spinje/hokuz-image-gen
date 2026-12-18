@@ -24,7 +24,8 @@ import {
   imageToolError,
   runImageTool,
 } from "./image-tool.js";
-import { DEFAULTS, IMAGE_MODEL_CAPABILITIES, LIMITS, nearestAspectRatio } from "../constants.js";
+import { withSupportedRatio } from "../services/image-settings.js";
+import { DEFAULTS, LIMITS, nearestAspectRatio } from "../constants.js";
 import { displayedPixelSize, type PixelSize } from "../services/image-size.js";
 
 /**
@@ -111,7 +112,7 @@ export function registerEditImageTool(server: McpServer): void {
         // the other rules (OpenAI's resolution rule) are concerned.
         const validation = { prompt: params.prompt, inputImageCount: params.image_paths.length };
         validateGenerationConfig(
-          matchInput ? { ...config, aspectRatio: IMAGE_MODEL_CAPABILITIES[model].aspectRatios[0] } : config,
+          matchInput ? withSupportedRatio(config) : config,
           validation
         );
         throwIfImageCancelled(signal);

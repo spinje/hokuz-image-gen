@@ -49,17 +49,13 @@ export function validateGenerationConfig(
       );
     }
   }
-  const issue = getUnsupportedModelOption({
-    model: config.model,
-    resolution: config.resolution,
-    aspectRatio: config.aspectRatio,
-    outputFormat: config.outputFormat,
-    quality: config.quality,
-    complexity: config.complexity,
-    temperature: config.temperature,
-    transparentBackground: config.transparentBackground,
-    inputImageCount: options.inputImageCount,
-  });
+  validateModelOptions(config, options.inputImageCount, "paid");
+}
+
+export function validateModelOptions(
+  config: GenerationConfig, inputImageCount: number | undefined, context: "paid" | "preflight"
+): void {
+  const issue = getUnsupportedModelOption({ ...config, inputImageCount }, context);
   if (issue) {
     throw new ToolError(ErrorType.INVALID_MODEL_OPTION, issue.message, issue.next_step);
   }
@@ -79,6 +75,7 @@ export interface ProviderModule {
   effectiveConfig(config: GenerationConfig): GenerationConfig;
   /** The "WxH" a request built from this config is expected to deliver; undefined when the provider chooses. */
   expectedSize(config: GenerationConfig): string | undefined;
+  estimateOutputUsd(config: GenerationConfig): number | undefined;
   generateImage(prompt: string, config: GenerationConfig, signal?: AbortSignal): Promise<ImageResponse>;
   editImage(
     prompt: string,
@@ -119,6 +116,10 @@ export function effectiveConfig(config: GenerationConfig): GenerationConfig {
  */
 export function expectedSize(config: GenerationConfig): string | undefined {
   return providerFor(config.model).expectedSize(config);
+}
+
+export function estimateOutputUsd(config: GenerationConfig): number | undefined {
+  return providerFor(config.model).estimateOutputUsd(config);
 }
 
 /** Human-readable name of a provider. */

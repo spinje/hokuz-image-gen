@@ -7,6 +7,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerGenerateImageTool } from "./tools/generate-image.js";
+import { registerPreflightImageTool } from "./tools/preflight-image.js";
 import { registerEditImageTool } from "./tools/edit-image.js";
 import { SERVER_NAME, SERVER_VERSION } from "./package-info.js";
 
@@ -16,11 +17,13 @@ import { SERVER_NAME, SERVER_VERSION } from "./package-info.js";
  * inputs. Same character budget as the descriptions (CLAUDE.md gotcha 8).
  */
 const INSTRUCTIONS = "Use hokuz_generate_image for a text prompt and hokuz_edit_image for changes or compositions using reference images. " +
-  "Load the tool schema first. Pass public HTTP(S) image URLs directly in image_paths and do not download them first. " +
-  "These tools save local still images. Use another tool for SVG or GIF output. Gemini accepts GIF input. Confirm any change of deliverable before spending money. " +
+  "Use hokuz_preflight_image to check settings or estimate output cost without generating. Set compare_models=true for alternatives. " +
+  "Skip preflight when the requested paid action is clear and approved. Load the selected tool's schema first. Pass public HTTP(S) image URLs directly in image_paths and do not download them first. " +
+  "Generate and edit save local still images. Use another tool for SVG or GIF output. Gemini accepts GIF input. Confirm any change of deliverable before spending money. " +
   "No model combines transparency with 4K, 0.5K or the extreme ratios 1:4, 4:1, 1:8 and 8:1. Explain conflicts before calling. " +
-  "To verify transparency, set transparent_background=true and include_preview=true on the first call. Check images[].preview.alpha for min below 255 and max above 0. Inspect the saved file before making visual claims. " +
-  "Each image is a separate paid request. Allow budget headroom for inputs and unreported charges. Check status and report every saved images[].path. " +
+  "Request transparency with transparent_background=true. Read images[].transparency for measured alpha or an unavailable reason. " +
+  "Set include_preview=true for a visual preview. Alpha proves pixel opacity only. Inspect the original before claiming a visible subject, clean edges or faithful edits. " +
+  "Each image requested through generate or edit is a separate paid request. Allow budget headroom for inputs and unreported charges. Check status and report every saved images[].path. " +
   "For match_input, compare with the original using images[].input_aspect_change_pct. Use the delivered width and height " +
   "for actual dimensions and settings for the requested model and options. For partial or failed results, read issue.next_step. " +
   "On partial delivery or uncertain completion, stop. Report saved paths, known costs and any billing uncertainty. Wait for explicit approval before another paid attempt.";
@@ -36,6 +39,7 @@ export function createServer(): McpServer {
 
   registerGenerateImageTool(server);
   registerEditImageTool(server);
+  registerPreflightImageTool(server);
 
   return server;
 }

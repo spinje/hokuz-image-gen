@@ -56,7 +56,7 @@ describe(TOOL, () => {
     generateMock.mockResolvedValue(okResponse());
     const valid = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.6-flare", resolution: "2K", aspect_ratio: "21:9" });
     expect(generateMock).toHaveBeenCalledTimes(1);
-    expect(firstText(valid)).toContain("Transparency requested but unverified");
+    expect(firstText(valid)).toContain("Alpha unavailable");
     expect(firstText(valid)).toContain("Inspect the saved file");
   });
   it.each(["child.jpg", "missing/child.jpg", ""])("rejects a file used as an output directory before generation (%s)", async (suffix) => {
