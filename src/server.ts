@@ -15,11 +15,15 @@ import { SERVER_NAME, SERVER_VERSION } from "./package-info.js";
  * tools behind a search), so it says what a caller must know before preparing
  * inputs. Same character budget as the descriptions (CLAUDE.md gotcha 8).
  */
-const INSTRUCTIONS = "hokuz_generate_image and hokuz_edit_image generate and edit images with Gemini or OpenAI models and save them as local files. " +
-  "Load a tool's schema before preparing its inputs: hokuz_edit_image accepts public HTTP(S) image URLs in image_paths " +
-  "directly, so do not download them first. In results, images[].path is authoritative, and width/height are the delivered " +
-  "pixel size, which can differ from the requested aspect_ratio by a few percent. settings gives the model and options the requests " +
-  "were built with, including defaults; cite it rather than your own arguments.";
+const INSTRUCTIONS = "Use hokuz_generate_image for a text prompt and hokuz_edit_image for changes or compositions using reference images. " +
+  "Load the tool schema first. Pass public HTTP(S) image URLs directly in image_paths and do not download them first. " +
+  "These tools save local still images. Use another tool for SVG or GIF output. Gemini accepts GIF input. Confirm any change of deliverable before spending money. " +
+  "No model combines transparency with 4K, 0.5K or the extreme ratios 1:4, 4:1, 1:8 and 8:1. Explain conflicts before calling. " +
+  "To verify transparency, set transparent_background=true and include_preview=true on the first call. Check images[].preview.alpha for min below 255 and max above 0. Inspect the saved file before making visual claims. " +
+  "Each image is a separate paid request. Allow budget headroom for inputs and unreported charges. Check status and report every saved images[].path. " +
+  "For match_input, compare with the original using images[].input_aspect_change_pct. Use the delivered width and height " +
+  "for actual dimensions and settings for the requested model and options. For partial or failed results, read issue.next_step. " +
+  "On partial delivery or uncertain completion, stop. Report saved paths, known costs and any billing uncertainty. Wait for explicit approval before another paid attempt.";
 
 /**
  * Create and configure the MCP server with all tools registered.

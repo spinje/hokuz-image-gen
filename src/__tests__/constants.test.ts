@@ -19,12 +19,12 @@ describe("getUnsupportedModelOption", () => {
     });
     expect(`${message?.message} ${message?.next_step}`).toMatch(/does not support resolution '2K'/);
     expect(`${message?.message} ${message?.next_step}`).toMatch(/Supported resolutions: 1K\./);
-    expect(`${message?.message} ${message?.next_step}`).toMatch(/or a model that supports '2K': gemini-3\.1-flash-image, gemini-3-pro-image, gpt-image-2\.5-flare, gpt-image-2\.5-sunburst\.$/);
+    expect(`${message?.message} ${message?.next_step}`).toMatch(/or a model that supports '2K': gemini-3\.1-flash-image, gemini-3-pro-image, gpt-image-2\.6-flare, gpt-image-2\.6-sunburst\.$/);
   });
 
   it("rejects a resolution outside the OpenAI 1K/2K band", () => {
     const message = getUnsupportedModelOption({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       resolution: "4K",
       aspectRatio: "1:1",
     });
@@ -51,9 +51,9 @@ describe("getUnsupportedModelOption", () => {
 
   it("rejects an explicit resolution with edit 'auto' on OpenAI, which derives size from the ratio", () => {
     expect(
-      getUnsupportedModelOption({ model: "gpt-image-2.5-flare", resolution: "2K" })
+      getUnsupportedModelOption({ model: "gpt-image-2.6-flare", resolution: "2K" })
     ).toEqual(
-      { message: "Model 'gpt-image-2.5-flare' (GPT Image 2.5 Flare) cannot apply resolution '2K' when aspect_ratio is 'auto' because the provider chooses the output size.", next_step: "Set an aspect_ratio to control the size (match_input keeps the first image's shape), or omit resolution." }
+      { message: "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) cannot apply resolution '2K' when aspect_ratio is 'auto' because the provider chooses the output size.", next_step: "To keep resolution, set aspect_ratio to 'match_input' for the nearest supported shape or choose an explicit ratio. To let the model choose the size, omit resolution." }
     );
     // Gemini applies the resolution whatever the ratio, so the same call is fine there.
     expect(
@@ -70,12 +70,12 @@ describe("getUnsupportedModelOption", () => {
         outputFormat: "png",
       })
     ).toEqual(
-      { message: "Model 'gemini-3.1-flash-image' (Nano Banana 2) does not support output_format 'png'.", next_step: "Use jpeg, or a model that supports 'png': gpt-image-2.5-flare, gpt-image-2.5-sunburst." }
+      { message: "Model 'gemini-3.1-flash-image' (Nano Banana 2) does not support output_format 'png'.", next_step: "Use jpeg, or a model that supports 'png': gpt-image-2.6-flare, gpt-image-2.6-sunburst." }
     );
     // The same call on a model that produces all three is fine.
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         outputFormat: "png",
@@ -93,7 +93,7 @@ describe("getUnsupportedModelOption", () => {
         transparentBackground: true,
       })
     ).toEqual(
-      { message: "Model 'gemini-3.1-flash-image' (Nano Banana 2) does not support transparent_background.", next_step: "Use a model that supports it (gpt-image-2.5-flare, gpt-image-2.5-sunburst) with output_format png or webp." }
+      { message: "Model 'gemini-3.1-flash-image' (Nano Banana 2) does not support transparent_background.", next_step: "Use a model that supports it (gpt-image-2.6-flare, gpt-image-2.6-sunburst) with output_format png or webp." }
     );
     // transparent_background: false asks for what every model already does.
     expect(
@@ -107,22 +107,33 @@ describe("getUnsupportedModelOption", () => {
     ).toBeNull();
   });
 
+  it("offers a usable correction when temperature conflicts with transparency", () => {
+    const request = { outputFormat: "png", transparentBackground: true } as const;
+    for (const model of ["gemini-3.1-flash-image", "gpt-image-2.6-flare"] as const) {
+      expect(getUnsupportedModelOption({ ...request, model, temperature: 0 })).toEqual({
+        message: "No supported model combines transparent_background=true with temperature.",
+        next_step: "Omit temperature and use an OpenAI model (gpt-image-2.6-flare, gpt-image-2.6-sunburst) with output_format png or webp.",
+      });
+    }
+    expect(getUnsupportedModelOption({ ...request, model: "gpt-image-2.6-flare" })).toBeNull();
+  });
+
   it("rejects transparent_background with jpeg, which has no alpha channel", () => {
     // Live behaviour: the API returns a hard 400 for this combination.
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         outputFormat: "jpeg",
         transparentBackground: true,
       })
     ).toEqual(
-      { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "Set output_format accordingly, or omit transparent_background." }
+      { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "For a transparent still image, set output_format to 'png' or 'webp' and use a matching output_path. Omit transparent_background only if an opaque result is acceptable." }
     );
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         outputFormat: "webp",
@@ -153,7 +164,7 @@ describe("getUnsupportedModelOption", () => {
     ).toBeNull();
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         inputImageCount: 16,
@@ -163,7 +174,7 @@ describe("getUnsupportedModelOption", () => {
     // other model to point at.
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         inputImageCount: 15,
@@ -171,13 +182,13 @@ describe("getUnsupportedModelOption", () => {
     ).toBeNull();
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         inputImageCount: 17,
       })
     ).toEqual(
-      { message: "Model 'gpt-image-2.5-flare' (GPT Image 2.5 Flare) accepts at most 16 input images; 17 were given.", next_step: "Remove images." }
+      { message: "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) accepts at most 16 input images; 17 were given.", next_step: "Remove images." }
     );
   });
 
@@ -186,13 +197,13 @@ describe("getUnsupportedModelOption", () => {
     // list rather than "does this model have any qualities at all".
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         quality: "ultra" as unknown as Quality,
       })
     ).toEqual(
-      { message: "Model 'gpt-image-2.5-flare' (GPT Image 2.5 Flare) does not support quality 'ultra'.", next_step: "Choose one of these qualities: low, medium, high, xhigh, max." }
+      { message: "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) does not support quality 'ultra'.", next_step: "Choose one of these qualities: low, medium, high, xhigh, max." }
     );
   });
 
@@ -204,20 +215,20 @@ describe("getUnsupportedModelOption", () => {
         quality: "high",
       })
     ).toEqual(
-      { message: "Model 'gemini-3.1-flash-image' (Nano Banana 2) does not accept 'quality'; it is an OpenAI-only option.", next_step: "Omit it, or use a model that accepts it: gpt-image-2.5-flare, gpt-image-2.5-sunburst." }
+      { message: "Model 'gemini-3.1-flash-image' (Nano Banana 2) does not accept 'quality'; it is an OpenAI-only option.", next_step: "Omit it, or use a model that accepts it: gpt-image-2.6-flare, gpt-image-2.6-sunburst." }
     );
   });
 
   it("rejects 'temperature' on a model that does not take one, naming the alternative", () => {
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-sunburst",
+        model: "gpt-image-2.6-sunburst",
         resolution: "1K",
         aspectRatio: "1:1",
         temperature: 0.2,
       })
     ).toEqual(
-      { message: "Model 'gpt-image-2.5-sunburst' (GPT Image 2.5 Sunburst) does not accept 'temperature'; it is a Gemini-only option.", next_step: "Omit it, or use a model that accepts it: gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image." }
+      { message: "Model 'gpt-image-2.6-sunburst' (GPT Image 2.6 Sunburst) does not accept 'temperature'; it is a Gemini-only option.", next_step: "Omit it, or use a model that accepts it: gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image." }
     );
   });
 
@@ -231,7 +242,7 @@ describe("getUnsupportedModelOption", () => {
     ).toBeNull();
     expect(
       getUnsupportedModelOption({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         resolution: "1K",
         aspectRatio: "1:1",
         temperature: 0,
@@ -241,8 +252,7 @@ describe("getUnsupportedModelOption", () => {
 
   it("the shipped defaults are a valid call for every model in the registry", () => {
     // Guards against a new model, or a changed DEFAULT, whose default call the
-    // server would reject. The providers apply DEFAULTS.temperature and
-    // DEFAULTS.quality themselves, so those must be valid for them too.
+    // server would reject, including defaults applied inside the provider.
     for (const model of IMAGE_MODELS) {
       const caps = IMAGE_MODEL_CAPABILITIES[model];
       expect({
@@ -257,7 +267,8 @@ describe("getUnsupportedModelOption", () => {
       expect({
         model,
         qualityOk: caps.qualities.length === 0 || caps.qualities.includes(DEFAULTS.quality),
-      }).toEqual({ model, qualityOk: true });
+        complexityOk: caps.provider !== "openai" || caps.complexities.includes(DEFAULTS.complexity),
+      }).toEqual({ model, qualityOk: true, complexityOk: true });
     }
   });
 });
@@ -267,12 +278,12 @@ describe("getUnsupportedInputImage", () => {
     // Live behaviour: OpenAI returns a 400 for GIF before generating anything.
     expect(
       getUnsupportedInputImage({
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         mimeType: "image/gif",
         path: "~/pics/loop.gif",
       })
     ).toEqual(
-      { message: "Model 'gpt-image-2.5-flare' (GPT Image 2.5 Flare) does not accept image/gif input ('~/pics/loop.gif'). Supported input formats: jpeg, png, webp.", next_step: "Convert the image, or use a Gemini model." }
+      { message: "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) does not accept image/gif input ('~/pics/loop.gif'). Supported input formats: jpeg, png, webp.", next_step: "Convert the image, or use a Gemini model." }
     );
     // Gemini takes the same file, so it must not be told to switch to Gemini.
     expect(
@@ -321,9 +332,9 @@ describe("nearestAspectRatio", () => {
     expect(nearestAspectRatio("gemini-3.1-flash-image", 1024, 1024)).toBe("1:1");
     expect(nearestAspectRatio("gemini-3.1-flash-image", 1920, 1080)).toBe("16:9");
     // The input from the usability study: 1.339 is 4:3 (1.333), not 5:4 or 3:2.
-    expect(nearestAspectRatio("gpt-image-2.5-flare", 1200, 896)).toBe("4:3");
+    expect(nearestAspectRatio("gpt-image-2.6-flare", 1200, 896)).toBe("4:3");
     // The same shape turned portrait.
-    expect(nearestAspectRatio("gpt-image-2.5-flare", 896, 1200)).toBe("3:4");
+    expect(nearestAspectRatio("gpt-image-2.6-flare", 896, 1200)).toBe("3:4");
     // 0.72 sits between 2:3 (0.667) and 3:4 (0.75), nearer 3:4 by log distance.
     expect(nearestAspectRatio("gemini-3.1-flash-lite-image", 720, 1000)).toBe("3:4");
   });
@@ -332,8 +343,8 @@ describe("nearestAspectRatio", () => {
     // 1:7 is nearest 1:8 where it exists; elsewhere the narrowest base portrait ratio.
     expect(nearestAspectRatio("gemini-3.1-flash-image", 100, 700)).toBe("1:8");
     expect(nearestAspectRatio("gemini-3-pro-image", 100, 700)).toBe("9:16");
-    expect(nearestAspectRatio("gpt-image-2.5-sunburst", 100, 700)).toBe("9:16");
-    expect(nearestAspectRatio("gpt-image-2.5-sunburst", 5000, 400)).toBe("21:9");
+    expect(nearestAspectRatio("gpt-image-2.6-sunburst", 100, 700)).toBe("9:16");
+    expect(nearestAspectRatio("gpt-image-2.6-sunburst", 5000, 400)).toBe("21:9");
     for (const model of IMAGE_MODELS) {
       for (const [w, h] of [[1, 1], [3000, 10], [10, 3000], [1234, 567]]) {
         expect(IMAGE_MODEL_CAPABILITIES[model].aspectRatios).toContain(nearestAspectRatio(model, w, h));

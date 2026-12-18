@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Paid live check of the built server over stdio: `npm run build && npm run smoke`.
- * One cheap generate and edit per provider whose key is set, a Gemini edit that
- * matches a portrait input's shape, one transparent PNG, and the pre-flight
- * rejections that must cost nothing (6 paid calls, ~13c).
+ * Four OpenAI requests (both models, including a transparent preview with sharp)
+ * and three Gemini requests when both keys are set, plus free rejections.
+ * About $0.20 combined. Automatic edit size can change the cost.
  * Keys are passed to the child process and never printed. This is a CLI, not
  * the server, so stdout is its report channel.
  */
@@ -46,9 +46,14 @@ async function callOk(client, tool, args) {
   assert(!result.isError, `tool returned an error: ${result.content?.[0]?.text}`);
   const output = result.structuredContent;
   assert(output?.status === "complete", "structuredContent.status is not complete");
-  // Every smoke call names its model; the result must report the one used.
-  assert(output.settings?.model === args.model, `settings.model is ${output.settings?.model}, expected ${args.model}`);
   if (output.usage) costUsd += output.usage.estimated_cost_usd;
+  assert(output.settings?.model === args.model, `settings.model is ${output.settings?.model}, expected ${args.model}`);
+  if (args.model.startsWith("gpt-image-")) {
+    const complexity = args.complexity ?? "high";
+    assert(output.settings.complexity === complexity, `expected complexity ${complexity}, got ${output.settings.complexity}`);
+    assert(output.settings.quality === args.quality, `expected quality ${args.quality}, got ${output.settings.quality}`);
+    assert(output.usage?.estimated_cost_usd > 0 && output.usage.cost_basis === "tokens", "missing token-based estimate");
+  }
   return output;
 }
 
@@ -174,19 +179,21 @@ async function main() {
       const [image] = out.images;
       const size = `${image.width}x${image.height}`;
       assert(out.settings.expected_size === "896x1200", `settings.expected_size is ${out.settings.expected_size}`);
+      assert(image.input_aspect_change_pct === 3.7, `expected 3.7% wider than input, got ${image.input_aspect_change_pct}%`);
       assert(size === out.settings.expected_size, `expected ${out.settings.expected_size}, delivered ${size}`);
       await assertJpeg(image.path);
       return `${image.path} ${size}`;
     });
   }
 
-  let flareImage;
   if (HAS_OPENAI) {
+    const { jpegPixelSize } = await import("../dist/services/image-size.js");
+    let flareImage;
     await step("Flare generate low 16:9", async () => {
       const out = await callOk(client, "hokuz_generate_image", {
         prompt: "A quiet harbour at dawn",
         output_path: path.join(dir, "flare.jpg"),
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         quality: "low",
         aspect_ratio: "16:9",
       });
@@ -194,14 +201,8 @@ async function main() {
       const size = `${image.width}x${image.height}`;
       assert(size === "1360x768", `expected 1360x768, got ${size}`);
       assert(out.settings.expected_size === size, `settings.expected_size is ${out.settings.expected_size}, delivered ${size}`);
-      assert(out.usage?.estimated_cost_usd > 0, "no estimated cost reported");
-      // The only live observation that this provider prices by token.
-      assert(
-        out.usage?.cost_basis === "tokens",
-        `expected cost_basis tokens, got ${out.usage?.cost_basis}`
-      );
+      await assertJpeg(image.path);
       flareImage = image.path;
-      await assertJpeg(flareImage);
       return `${size} $${out.usage.estimated_cost_usd.toFixed(4)}`;
     });
 
@@ -211,29 +212,54 @@ async function main() {
         prompt: "Add a lighthouse on the far pier",
         image_paths: [flareImage],
         output_path: path.join(dir, "flare-edit.jpg"),
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-flare",
         quality: "low",
+        complexity: "low",
       });
       const [image] = out.images;
-      assert(image.width > 0 && image.height > 0, "no pixel size reported");
+      const actual = jpegPixelSize(await fs.readFile(image.path));
+      assert(actual && actual.width === image.width && actual.height === image.height, "auto size differs from JPEG");
+      assert(out.settings.aspect_ratio === "auto" && out.settings.expected_size === undefined, "auto size was overridden");
       return `${image.path} ${image.width}x${image.height}`;
     });
 
-    await step("Flare generate low, .png path, transparent", async () => {
+    await step("Sunburst generate low, .png path, transparent", async () => {
       const out = await callOk(client, "hokuz_generate_image", {
         prompt: "A flat sticker of a smiling star",
         output_path: path.join(dir, "star.png"),
-        model: "gpt-image-2.5-flare",
+        model: "gpt-image-2.6-sunburst",
         quality: "low",
+        complexity: "medium",
         transparent_background: true,
+        include_preview: true,
       });
       const file = out.images[0].path;
       assert(file.endsWith(".png"), `expected a .png file, got ${file}`);
       const bytes = await fs.readFile(file);
       assert(bytes.subarray(0, 8).equals(PNG_SIGNATURE), `${file} is not a PNG`);
-      // IHDR colour type: 6 is truecolour with alpha.
-      assert(bytes[25] === 6, `IHDR colour type is ${bytes[25]}, expected 6 (RGBA)`);
+      const alpha = out.images[0].preview?.alpha;
+      assert(alpha?.has_channel && alpha.min === 0 && alpha.max > 0, out.images[0].preview_warning ?? "expected transparent and visible pixels");
       return file;
+    });
+
+    await step("Sunburst edit with match_input and high complexity", async () => {
+      assert(flareImage, "the generate step produced no image to edit");
+      const out = await callOk(client, "hokuz_edit_image", {
+        prompt: "Add a small sailboat near the pier",
+        image_paths: [flareImage],
+        output_path: path.join(dir, "sunburst-edit.jpg"),
+        model: "gpt-image-2.6-sunburst",
+        quality: "low",
+        complexity: "high",
+        aspect_ratio: "match_input",
+      });
+      const [image] = out.images;
+      const actual = jpegPixelSize(await fs.readFile(image.path));
+      assert(out.settings.matched_input_size === "1360x768" && out.settings.aspect_ratio === "16:9", "input ratio did not resolve to 16:9");
+      assert(image.input_aspect_change_pct === 0, "delivered ratio differs from the original");
+      assert(out.settings.expected_size === "1360x768" && image.width === 1360 && image.height === 768, "unexpected size");
+      assert(actual && actual.width === image.width && actual.height === image.height, "matched size differs from JPEG");
+      return image.path;
     });
   }
 
@@ -242,26 +268,29 @@ async function main() {
   const heic = path.join(dir, "photo.heic");
   await fs.writeFile(heic, "not really a heic");
   const rejections = [
-    ["Lite + 2K", "hokuz_generate_image", { model: "gemini-3.1-flash-lite-image", resolution: "2K" }],
-    ["Flare + 4K", "hokuz_generate_image", { model: "gpt-image-2.5-flare", resolution: "4K" }],
-    ["Flare + 1:4", "hokuz_generate_image", { model: "gpt-image-2.5-flare", aspect_ratio: "1:4" }],
-    ["Gemini + quality", "hokuz_generate_image", { quality: "low" }],
-    ["Flare + temperature", "hokuz_generate_image", { model: "gpt-image-2.5-flare", temperature: 0.5 }],
-    ["Flare + transparent + jpeg", "hokuz_generate_image", { model: "gpt-image-2.5-flare", transparent_background: true, output_format: "jpeg" }],
-    ["Gemini edit with 15 images", "hokuz_edit_image", { image_paths: missing }],
+    ["Lite + 2K", "resolution", { model: "gemini-3.1-flash-lite-image", resolution: "2K" }],
+    ["Flare + 4K", "resolution", { model: "gpt-image-2.6-flare", resolution: "4K" }],
+    ["Flare + 1:4", "aspect ratio", { model: "gpt-image-2.6-flare", aspect_ratio: "1:4" }],
+    ["Gemini + quality", "quality", { quality: "low" }],
+    ["Gemini + complexity", "complexity", { complexity: "low" }],
+    ["Flare + temperature", "temperature", { model: "gpt-image-2.6-flare", temperature: 0.5 }],
+    ["Flare + transparent + jpeg", "transparent_background", { model: "gpt-image-2.6-flare", transparent_background: true, output_format: "jpeg" }],
+    ["Gemini edit with 15 images", "input images", { image_paths: missing }],
   ];
 
-  for (const [name, tool, args] of rejections) {
+  for (const [name, option, args] of rejections) {
     await step(`reject ${name}`, async () => {
       const started = Date.now();
       const result = await client.callTool({
-        name: tool,
+        name: args.image_paths ? "hokuz_edit_image" : "hokuz_generate_image",
         arguments: { prompt: "a placeholder prompt", output_path: dir, ...args },
       });
       const elapsed = Date.now() - started;
       const text = result.content?.[0]?.text ?? "";
       assert(result.isError === true, `expected an error result, got: ${text}`);
-      assert(result.structuredContent?.status === "failed" && result.structuredContent?.issue?.next_step, `missing failure/recovery information: ${text}`);
+      const issue = result.structuredContent?.issue;
+      assert(result.structuredContent?.status === "failed" && issue?.next_step, `missing failure/recovery information: ${text}`);
+      assert(issue.code === "INVALID_MODEL_OPTION" && issue.message.includes(option), `wrong rejection for ${option}: ${text}`);
       assert(elapsed < 1000, `took ${elapsed}ms, so it was not rejected pre-flight`);
       return text.slice(0, 90);
     });

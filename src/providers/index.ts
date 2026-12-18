@@ -7,6 +7,7 @@
 
 import {
   IMAGE_MODEL_CAPABILITIES,
+  PROMPT_LIMITS,
   getUnsupportedModelOption,
   type ImageModel,
   type Provider,
@@ -27,14 +28,34 @@ import * as openai from "./openai.js";
  */
 export function validateGenerationConfig(
   config: GenerationConfig,
-  options: { inputImageCount?: number } = {}
+  options: { prompt: string; inputImageCount?: number }
 ): void {
+  const provider = IMAGE_MODEL_CAPABILITIES[config.model].provider;
+  const limit = PROMPT_LIMITS[provider];
+  // Multipart form fields serialize each line break as CRLF. Count the wire
+  // representation without changing the caller's prompt or JSON generations.
+  const multipart = provider === "openai" && options.inputImageCount !== undefined;
+  const text = multipart ? options.prompt.replace(/\r\n?|\n/g, "\r\n") : options.prompt;
+  if (text.length > limit) {
+    // JSON Schema counts Unicode code points. JS string length counts UTF-16 units.
+    const length = Array.from(text).length;
+    if (length > limit) {
+      const excess = length - limit;
+      const units = multipart && text.includes("\n") ? " after counting each edit line break as two characters" : "";
+      throw new ToolError(
+        ErrorType.INVALID_MODEL_OPTION,
+        `prompt has ${length.toLocaleString("en-US")} characters${units}. The limit for '${config.model}' is ${limit.toLocaleString("en-US")}.`,
+        `Shorten prompt by at least ${excess.toLocaleString("en-US")} character${excess === 1 ? "" : "s"}. Preserve required text and constraints, then submit the revised request.`
+      );
+    }
+  }
   const issue = getUnsupportedModelOption({
     model: config.model,
     resolution: config.resolution,
     aspectRatio: config.aspectRatio,
     outputFormat: config.outputFormat,
     quality: config.quality,
+    complexity: config.complexity,
     temperature: config.temperature,
     transparentBackground: config.transparentBackground,
     inputImageCount: options.inputImageCount,
@@ -113,7 +134,7 @@ export async function generateImage(
   config: GenerationConfig,
   signal?: AbortSignal
 ): Promise<ImageResponse> {
-  validateGenerationConfig(config);
+  validateGenerationConfig(config, { prompt });
   return providerFor(config.model).generateImage(prompt, config, signal);
 }
 
@@ -126,7 +147,7 @@ export async function editImage(
   config: GenerationConfig,
   signal?: AbortSignal
 ): Promise<ImageResponse> {
-  validateGenerationConfig(config, { inputImageCount: inputImages.length });
+  validateGenerationConfig(config, { prompt, inputImageCount: inputImages.length });
   return providerFor(config.model).editImage(prompt, inputImages, config, signal);
 }
 

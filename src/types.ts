@@ -4,6 +4,7 @@
 
 import type {
   AspectRatio,
+  Complexity,
   ImageModel,
   OutputFormat,
   Quality,
@@ -65,6 +66,8 @@ export interface GenerationConfig {
   temperature?: number;
   /** OpenAI only; undefined on models that do not accept it. */
   quality?: Quality;
+  /** OpenAI planning effort, independent of quality. */
+  complexity?: Complexity;
   /** OpenAI only; needs an outputFormat with an alpha channel. */
   transparentBackground?: boolean;
 }

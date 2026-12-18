@@ -73,14 +73,33 @@ const OUTPUT_FORMAT_BY_EXTENSION: Record<string, OutputFormat> = {
   ".webp": "webp",
 };
 
-/**
- * The output format an `output_path` asks for by its extension, or undefined
- * when its extension names none we produce (a directory path included).
- */
-export function inferOutputFormatFromPath(
-  outputPath: string
-): OutputFormat | undefined {
+/** Only recognized raster extensions select a format. */
+export function inferOutputFormatFromPath(outputPath: string): OutputFormat | undefined {
   return OUTPUT_FORMAT_BY_EXTENSION[path.extname(outputPath).toLowerCase()];
+}
+
+/** After admission, check directory intent under the same path policy as saving. */
+export async function preflightOutputPath(
+  outputPath: string,
+  explicitFormat: OutputFormat | undefined,
+  model: ImageModel
+): Promise<void> {
+  const absolutePath = await resolveOutputDestination(outputPath);
+  if (explicitFormat) return;
+
+  // Match bare dotfiles too, but leave a trailing directory separator intact.
+  const ext = outputPath.match(/\.(?:gif|svg)$/i)?.[0].toLowerCase();
+  if (!ext) return;
+  if (await isDirectory(absolutePath)) return;
+
+  const format = ext.slice(1).toUpperCase();
+  const exporter = ext === ".svg" ? "For vector artwork, use an SVG exporter." : "For GIF output, use a GIF encoder.";
+  const extensions = IMAGE_MODEL_CAPABILITIES[model].provider === "google" ? ".jpg" : ".jpg, .png or .webp";
+  throw new ToolError(
+    ErrorType.INVALID_MODEL_OPTION,
+    `output_path ends in '${ext}'. This tool cannot save ${format} files.`,
+    `${exporter} If a still image is acceptable, change output_path to end in ${extensions}.`
+  );
 }
 
 /** Resolve directory intent and extension; only the exclusive write claims a name. */

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * An MCP server for generating and editing images with Google's Nano Banana
- * (Gemini) image models and OpenAI's GPT Image 2.5 models.
+ * (Gemini) image models and OpenAI's GPT Image 2.6 models.
  *
  * Tools:
  * - hokuz_generate_image: Generate images from text prompts

@@ -11,7 +11,7 @@ You are the falsifier for this MCP image server's review battery. Every other le
 
 Every image you generate costs money. The caller opted in to this run knowing that.
 
-1. **Model:** `gemini-3.1-flash-lite-image` (cheapest, ~$0.03 per image) unless a promise is specifically about another model, and then only `1K`. For an OpenAI promise the rail is `gpt-image-2.5-flare` with `quality: "low"` at `1K` (~$0.006 per image) — never `xhigh`/`max`, never `gpt-image-2.5-sunburst` unless the change is about it.
+1. **Model:** `gemini-3.1-flash-lite-image` (cheapest Gemini, ~$0.03 per image) unless a promise is specifically about another model, and then only `1K`. For an OpenAI promise the rail is `gpt-image-2.6-flare` with `quality: "low"` at `1K` (~$0.025 for a square output) — never `xhigh`/`max`, never `gpt-image-2.6-sunburst` unless the change is about it.
 2. **Hard cap: 8 API calls per run**, across both providers. Count them in your ledger. If a promise needs more, list it as not attacked and say why.
 3. **`num_images: 1`** always, except for exactly one attack on the loop itself with `num_images: 2`.
 4. **Never `4K`, never `gemini-3-pro-image`** unless the change is about them and the caller said so.
@@ -29,7 +29,7 @@ Follow `.claude/agents/REVIEW-PROTOCOL.md` (read it first) for scope, severity, 
 
 ## Execution Vehicles
 
-1. **`npm run build && npm run smoke`** (`scripts/smoke.mjs`) — the ready-made rail: a generate and an edit per provider on the cheapest models, a transparent PNG, and the free pre-flight rejections, each asserted, with a total cost line. Five paid calls, about 10 cents, so it spends most of the cap above; reach for it when the change touches the shared request path, and hand-write attacks when it does not.
+1. **`npm run build && npm run smoke`** (`scripts/smoke.mjs`) — covers both OpenAI models and Gemini Lite, including transparency and free rejections. With both keys, seven paid calls (~$0.20) and one rejected Gemini key use the entire eight-call cap. Run it only when the change covers these models and fits the remaining allowance. Otherwise use targeted calls.
 2. **A Node script driving the built server over stdio** — the production path. Use the SDK's `Client` + `StdioClientTransport` pointed at `node dist/index.js` with `GEMINI_API_KEY` and/or `OPENAI_API_KEY` in `env`. Call `listTools`, then `callTool` with the attack arguments, and print the full result. `src/__tests__/harness.ts` shows the client side; swap `InMemoryTransport` for `StdioClientTransport`.
 3. **`npx @modelcontextprotocol/inspector --cli node dist/index.js --method tools/call ...`** when a one-shot call is enough.
 4. **`node -e` against `dist/providers/gemini.js` or `dist/providers/openai.js`** for provider-level promises (request shape accepted by the API, parse of a real response).

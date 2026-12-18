@@ -10,7 +10,7 @@ vi.mock("../../providers/index.js", async (original) => ({
 vi.mock("../../services/image-preview.js", () => ({ createImagePreview: vi.fn(), PreviewUnavailable: class extends Error {} }));
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-it.each(["gemini-3.1-flash-image", "gpt-image-2.5-flare"])("rejects missing credentials for %s before reading edit inputs", async (model) => {
+it.each(["gemini-3.1-flash-image", "gpt-image-2.6-flare"])("rejects missing credentials for %s before reading edit inputs", async (model) => {
   vi.stubEnv("GEMINI_API_KEY", ""); vi.stubEnv("GOOGLE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", "");
   const load = vi.spyOn(files, "loadInputImage");
   const client = await connectTestClient();

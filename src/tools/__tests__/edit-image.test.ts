@@ -5,6 +5,7 @@ import * as path from "path";
 import sharp from "sharp";
 import { DEFAULTS } from "../../constants.js";
 import { pngHeader } from "../../__tests__/fixtures.js";
+import * as files from "../../services/file-utils.js";
 
 const { editMock } = vi.hoisted(() => ({ editMock: vi.fn() }));
 
@@ -35,6 +36,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await harness.close();
   await fs.rm(tmp, { recursive: true, force: true });
 });
@@ -48,8 +50,7 @@ describe(TOOL, () => {
     });
 
     expect(result.isError).toBeFalsy();
-    // resolution, temperature and quality have no schema default here: each
-    // reaches the service only when the caller asked for it.
+    // Provider-specific options and edit resolution have no schema default.
     const config = editMock.mock.calls[0][2];
     expect(config).toEqual({
       model: DEFAULTS.model,
@@ -58,9 +59,35 @@ describe(TOOL, () => {
       temperature: undefined,
       outputFormat: DEFAULTS.outputFormat,
       quality: undefined,
+      complexity: undefined,
       transparentBackground: undefined,
     });
     expect(await fs.readFile(path.join(tmp, "out.jpg"))).toEqual(Buffer.from("edited-bytes"));
+  });
+
+  it("rejects retired Sunburst and Gemini complexity before loading the first reference", async () => {
+    const load = vi.spyOn(files, "loadInputImage");
+    const args = { prompt: "p", image_paths: [first], output_path: tmp, complexity: "low" };
+    const retired = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.5-sunburst" });
+    expect(retired.isError).toBe(true);
+    expect(firstText(retired)).toMatch(/Invalid arguments.*gpt-image-2\.6-sunburst.*model/s);
+
+    const gemini = await harness.callTool(TOOL, { ...args, aspect_ratio: "match_input" });
+    expect(gemini).toMatchObject({
+      isError: true,
+      structuredContent: { status: "failed", issue: {
+        code: "INVALID_MODEL_OPTION",
+        message: expect.stringContaining("Model 'gemini-3.1-flash-image' (Nano Banana 2) does not accept 'complexity'."),
+        next_step: "Omit it or use gpt-image-2.6-flare or gpt-image-2.6-sunburst.",
+      } },
+    });
+    expect(load).not.toHaveBeenCalled();
+    expect(editMock).not.toHaveBeenCalled();
+
+    const accepted = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.6-sunburst" });
+    expect(accepted.structuredContent).toMatchObject({ status: "complete", settings: { complexity: "low" } });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(editMock).toHaveBeenCalledTimes(1);
   });
 
   it("passes an explicit aspect ratio through unchanged", async () => {
@@ -71,6 +98,32 @@ describe(TOOL, () => {
       aspect_ratio: "9:16",
     });
     expect(editMock.mock.calls[0][2]).toMatchObject({ aspectRatio: "9:16" });
+  });
+
+  it("explains unsupported GIF output and oversized prompts before reading match_input", async () => {
+    const load = vi.spyOn(files, "loadInputImage");
+    await fs.writeFile(first, pngHeader(800, 800));
+    const args = { prompt: "p", output_path: tmp, image_paths: [first], aspect_ratio: "match_input" };
+    const gif = await harness.callTool(TOOL, { ...args, output_path: path.join(tmp, "loop.GiF") });
+    expect(gif).toMatchObject({ isError: true, structuredContent: { status: "failed", issue: {
+      code: "INVALID_MODEL_OPTION",
+      message: "output_path ends in '.gif'. This tool cannot save GIF files. Generation did not start.",
+      next_step: "For GIF output, use a GIF encoder. If a still image is acceptable, change output_path to end in .jpg.",
+    } } });
+    const openai = { ...args, model: "gpt-image-2.6-flare" };
+    const long = await harness.callTool(TOOL, { ...openai, prompt: "x".repeat(32_123) });
+    expect(long.isError).toBe(true);
+    expect(firstText(long)).toContain("The limit for 'gpt-image-2.6-flare' is 32,000. Generation did not start.");
+    expect(firstText(long)).toContain("Shorten prompt by at least 123 characters.");
+    const multiline = await harness.callTool(TOOL, { ...openai, prompt: "x".repeat(31_998) + "\nx" });
+    expect(firstText(multiline)).toContain("32,001 characters after counting each edit line break as two characters");
+    expect(load).not.toHaveBeenCalled();
+    expect(editMock).not.toHaveBeenCalled();
+
+    const accepted = await harness.callTool(TOOL, { ...openai, prompt: "x".repeat(32_000) });
+    expect(accepted.structuredContent).toMatchObject({ status: "complete", settings: { aspect_ratio: "1:1" } });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(editMock).toHaveBeenCalledTimes(1);
   });
 
   it("loads input images in the given order with MIME types from their extensions", async () => {
@@ -155,7 +208,7 @@ describe(TOOL, () => {
       prompt: "p",
       image_paths: [big],
       output_path: tmp,
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
     });
 
     expect(accepted.isError).toBeFalsy();
@@ -170,12 +223,12 @@ describe(TOOL, () => {
       prompt: "p",
       image_paths: [gif],
       output_path: tmp,
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
     });
 
     expect(rejected.isError).toBe(true);
     expect(firstText(rejected)).toContain(
-      `Model 'gpt-image-2.5-flare' (GPT Image 2.5 Flare) does not accept image/gif input ('${gif}'). Supported input formats: jpeg, png, webp.`
+      `Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) does not accept image/gif input ('${gif}'). Supported input formats: jpeg, png, webp.`
     );
     expect(editMock).not.toHaveBeenCalled();
 
@@ -184,7 +237,7 @@ describe(TOOL, () => {
       prompt: "p",
       image_paths: [first],
       output_path: tmp,
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
     });
     expect(accepted.isError).toBeFalsy();
     expect(editMock).toHaveBeenCalledTimes(1);
@@ -232,6 +285,29 @@ describe(TOOL, () => {
   });
 
   describe("aspect_ratio match_input", () => {
+    it("names the real transparency conflict before loading, without exposing the stand-in ratio", async () => {
+      const load = vi.spyOn(files, "loadInputImage");
+      const args = {
+        prompt: "p", image_paths: [first], output_path: path.join(tmp, "art.png"),
+        transparent_background: true, model: "gpt-image-2.6-flare", resolution: "2K",
+      };
+      const rejected = await harness.callTool(TOOL, { ...args, aspect_ratio: "match_input", resolution: "4K" });
+      expect(rejected.structuredContent).toMatchObject({ issue: {
+        code: "INVALID_MODEL_OPTION",
+        message: "No supported model combines transparent_background=true with resolution '4K'. Generation did not start.",
+      } });
+      const wrongModel = await harness.callTool(TOOL, { ...args, model: "gemini-3.1-flash-lite-image" });
+      expect(firstText(wrongModel)).toContain("gpt-image-2.6-flare");
+      expect(firstText(wrongModel)).toContain("set aspect_ratio to 'match_input'");
+      expect(load).not.toHaveBeenCalled();
+      expect(editMock).not.toHaveBeenCalled();
+      await fs.writeFile(first, pngHeader(1200, 896));
+      const accepted = await harness.callTool(TOOL, { ...args, aspect_ratio: "match_input" });
+      expect(accepted.structuredContent).toMatchObject({ status: "complete", settings: { aspect_ratio: "4:3" } });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(editMock).toHaveBeenCalledTimes(1);
+    });
+
     async function pngFile(name: string, width: number, height: number): Promise<string> {
       const file = path.join(tmp, name);
       await fs.writeFile(file, pngHeader(width, height));
@@ -252,7 +328,7 @@ describe(TOOL, () => {
       // 'auto' plus a resolution is rejected on OpenAI (the test below); match_input is an explicit ratio.
       const openai = await harness.callTool(TOOL, {
         prompt: "p", image_paths: [landscape], output_path: tmp, aspect_ratio: "match_input",
-        model: "gpt-image-2.5-flare", resolution: "2K",
+        model: "gpt-image-2.6-flare", resolution: "2K",
       });
       expect(openai.isError).toBeFalsy();
       expect(editMock.mock.calls[1][2]).toMatchObject({ aspectRatio: "4:3", resolution: "2K" });
@@ -306,13 +382,13 @@ describe(TOOL, () => {
       prompt: "p",
       image_paths: [first],
       output_path: tmp,
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       resolution: "2K",
     });
 
     expect(result.isError).toBe(true);
     expect(firstText(result)).toContain(
-      "Model 'gpt-image-2.5-flare' (GPT Image 2.5 Flare) cannot apply resolution '2K' when aspect_ratio is 'auto' because the provider chooses the output size."
+      "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) cannot apply resolution '2K' when aspect_ratio is 'auto' because the provider chooses the output size."
     );
     expect(editMock).not.toHaveBeenCalled();
   });

@@ -61,5 +61,5 @@ export function providerRequestError(
   }
   return new ToolError(ErrorType.API_ERROR,
     `No usable result was received from ${provider} for this request. Completion and billing could not be confirmed.`,
-    "Do not automatically retry. If another paid attempt is acceptable, submit a new request; the interrupted request may also incur a charge.", cause);
+    "Do not automatically retry. The interrupted request may also incur a charge. Report the uncertainty and wait for the user's decision.", cause);
 }

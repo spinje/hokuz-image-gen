@@ -70,14 +70,14 @@ export async function resolveOutputDestination(outputPath: string): Promise<stri
     canonical = await canonicalDestination(absolute, /[\\/]$/.test(outputPath));
   } catch (error) {
     throw new ToolError(ErrorType.FILE_WRITE_ERROR,
-      `Could not resolve output_path '${outputPath}' within '${root}'.`,
-      `Use a path within '${root}' whose existing parent directories are accessible and whose symlinks have valid targets.`, error);
+      `Could not resolve output_path '${outputPath}' under HOKUZ_OUTPUT_ROOT.`,
+      "Use a relative output_path with accessible parent directories and valid symlink targets.", error);
   }
   const relative = path.relative(root, canonical);
   if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new ToolError(ErrorType.FILE_WRITE_ERROR,
-      `output_path '${outputPath}' resolves outside the allowed directory '${root}'.`,
-      `Choose output_path within '${root}'; symlink targets must also stay inside that directory.`);
+      `output_path '${outputPath}' resolves outside HOKUZ_OUTPUT_ROOT.`,
+      "Choose a relative output_path such as 'images/'. Keep all symlink targets inside the configured root.");
   }
   return absolute;
 }

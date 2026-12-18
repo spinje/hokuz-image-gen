@@ -11,15 +11,15 @@ export type Provider = "google" | "openai";
  * Supported image models (exact provider model IDs).
  *
  * The Gemini IDs map to the "Nano Banana" family and are called through the
- * Gemini Interactions API; the OpenAI IDs are GPT Image 2.5 models called
+ * Gemini Interactions API; the OpenAI IDs are GPT Image 2.6 models called
  * through the Images API.
  */
 export const IMAGE_MODELS = [
   "gemini-3.1-flash-image",
   "gemini-3.1-flash-lite-image",
   "gemini-3-pro-image",
-  "gpt-image-2.5-flare",
-  "gpt-image-2.5-sunburst",
+  "gpt-image-2.6-flare",
+  "gpt-image-2.6-sunburst",
 ] as const;
 
 /** Image model type */
@@ -81,6 +81,10 @@ export const QUALITIES = ["low", "medium", "high", "xhigh", "max"] as const;
 /** Quality type */
 export type Quality = (typeof QUALITIES)[number];
 
+/** Planning effort is independent of rendering quality. */
+export const COMPLEXITIES = ["low", "medium", "high"] as const;
+export type Complexity = (typeof COMPLEXITIES)[number];
+
 /**
  * Supported output formats. Which of them a given model can produce is the
  * registry's `outputFormats` axis.
@@ -101,12 +105,19 @@ export const DEFAULTS = {
   temperature: 1.0,
   /** Applied by the OpenAI provider when the config carries no quality. */
   quality: "medium" as Quality,
+  complexity: "high" as Complexity,
 } as const;
+
+/** OpenAI Images API limit and the existing local ceiling for Gemini. */
+export const PROMPT_LIMITS: Record<Provider, number> = {
+  openai: 32_000,
+  google: 50_000,
+};
 
 /** API and input limits */
 export const LIMITS = {
-  /** Maximum prompt length in characters */
-  maxPromptLength: 50000,
+  /** Shared schema ceiling. Provider validation can impose a smaller limit. */
+  maxPromptLength: Math.max(...Object.values(PROMPT_LIMITS)),
   /** Maximum number of images to generate per request */
   maxOutputImages: 4,
   /**
@@ -218,6 +229,7 @@ export interface ImageModelCapabilities {
   outputFormats: readonly OutputFormat[];
   /** Quality levels the model accepts; empty means the option is rejected */
   qualities: readonly Quality[];
+  complexities: readonly Complexity[];
   /** Whether the model accepts a temperature */
   supportsTemperature: boolean;
   /** Whether the model can render a transparent background */
@@ -259,6 +271,7 @@ export const IMAGE_MODEL_CAPABILITIES: Record<ImageModel, ImageModelCapabilities
     aspectRatios: BASE_ASPECT_RATIOS,
     outputFormats: ["jpeg"],
     qualities: [],
+    complexities: [],
     supportsTemperature: true,
     supportsTransparentBackground: false,
     maxInputImages: 14,
@@ -272,6 +285,7 @@ export const IMAGE_MODEL_CAPABILITIES: Record<ImageModel, ImageModelCapabilities
     aspectRatios: ASPECT_RATIOS,
     outputFormats: ["jpeg"],
     qualities: [],
+    complexities: [],
     supportsTemperature: true,
     supportsTransparentBackground: false,
     maxInputImages: 14,
@@ -285,32 +299,35 @@ export const IMAGE_MODEL_CAPABILITIES: Record<ImageModel, ImageModelCapabilities
     aspectRatios: BASE_ASPECT_RATIOS,
     outputFormats: ["jpeg"],
     qualities: [],
+    complexities: [],
     supportsTemperature: true,
     supportsTransparentBackground: false,
     maxInputImages: 14,
     maxInputImageBytes: 7 * MB,
     inputMimeTypes: GEMINI_INPUT_MIME_TYPES,
   },
-  "gpt-image-2.5-flare": {
-    label: "GPT Image 2.5 Flare",
+  "gpt-image-2.6-flare": {
+    label: "GPT Image 2.6 Flare",
     provider: "openai",
     resolutions: ["1K", "2K"],
     aspectRatios: BASE_ASPECT_RATIOS,
     outputFormats: OUTPUT_FORMATS,
     qualities: QUALITIES,
+    complexities: COMPLEXITIES,
     supportsTemperature: false,
     supportsTransparentBackground: true,
     maxInputImages: 16,
     maxInputImageBytes: 50 * MB,
     inputMimeTypes: OPENAI_INPUT_MIME_TYPES,
   },
-  "gpt-image-2.5-sunburst": {
-    label: "GPT Image 2.5 Sunburst",
+  "gpt-image-2.6-sunburst": {
+    label: "GPT Image 2.6 Sunburst",
     provider: "openai",
     resolutions: ["1K", "2K"],
     aspectRatios: BASE_ASPECT_RATIOS,
     outputFormats: OUTPUT_FORMATS,
     qualities: QUALITIES,
+    complexities: COMPLEXITIES,
     supportsTemperature: false,
     supportsTransparentBackground: true,
     maxInputImages: 16,
@@ -320,8 +337,8 @@ export const IMAGE_MODEL_CAPABILITIES: Record<ImageModel, ImageModelCapabilities
 };
 
 /** Every model that satisfies `supports`, in registry order, for a next_step to name. */
-function modelsWhere(supports: (caps: ImageModelCapabilities) => boolean): string {
-  return IMAGE_MODELS.filter((model) => supports(IMAGE_MODEL_CAPABILITIES[model])).join(", ");
+function modelsWhere(supports: (caps: ImageModelCapabilities) => boolean, separator = ", "): string {
+  return IMAGE_MODELS.filter((model) => supports(IMAGE_MODEL_CAPABILITIES[model])).join(separator);
 }
 
 /**
@@ -338,6 +355,7 @@ export function getUnsupportedModelOption(args: {
   aspectRatio?: AspectRatio;
   outputFormat?: OutputFormat;
   quality?: Quality;
+  complexity?: Complexity;
   temperature?: number;
   transparentBackground?: boolean;
   /** Number of images an edit is about to send; omitted by generate. */
@@ -345,6 +363,38 @@ export function getUnsupportedModelOption(args: {
 }): Pick<ToolIssue, "message" | "next_step"> | null {
   const caps = IMAGE_MODEL_CAPABILITIES[args.model];
   const who = `Model '${args.model}' (${caps.label})`;
+
+  // Check transparency first. A model switch that loses alpha is not a fix.
+  if (args.transparentBackground) {
+    const { resolution, aspectRatio } = args;
+    const transparent = IMAGE_MODELS.filter(model => IMAGE_MODEL_CAPABILITIES[model].supportsTransparentBackground);
+    const conflicts = [];
+    if (resolution && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].resolutions.includes(resolution))) {
+      conflicts.push(`resolution '${resolution}'`);
+    }
+    if (aspectRatio && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].aspectRatios.includes(aspectRatio))) {
+      conflicts.push(`aspect_ratio '${aspectRatio}'`);
+    }
+    if (conflicts.length) {
+      return {
+        message: `No supported model combines transparent_background=true with ${conflicts.join(" and ")}.`,
+        next_step: "Confirm which requirement can change. Transparent output requires OpenAI and PNG or WebP. Choose 1K or 2K and a supported ratio such as 1:1 or 16:9. If all requirements are mandatory, use another workflow.",
+      };
+    }
+    const editHint = resolution && !aspectRatio ? " To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio." : "";
+    if (args.temperature !== undefined && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].supportsTemperature)) {
+      return {
+        message: "No supported model combines transparent_background=true with temperature.",
+        next_step: `Omit temperature and use an OpenAI model (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+      };
+    }
+    if (!caps.supportsTransparentBackground) {
+      return {
+        message: `${who} does not support transparent_background.`,
+        next_step: `Use a model that supports it (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+      };
+    }
+  }
 
   if (args.resolution !== undefined && !caps.resolutions.includes(args.resolution)) {
     return { message: `${who} does not support resolution '${args.resolution}'. Supported resolutions: ${caps.resolutions.join(", ")}.`, next_step: `Choose one of those, or a model that supports '${args.resolution}': ${modelsWhere((c) => c.resolutions.includes(args.resolution!))}.` };
@@ -361,7 +411,7 @@ export function getUnsupportedModelOption(args: {
     args.aspectRatio === undefined &&
     args.resolution !== undefined
   ) {
-    return { message: `${who} cannot apply resolution '${args.resolution}' when aspect_ratio is 'auto' because the provider chooses the output size.`, next_step: `Set an aspect_ratio to control the size (match_input keeps the first image's shape), or omit resolution.` };
+    return { message: `${who} cannot apply resolution '${args.resolution}' when aspect_ratio is 'auto' because the provider chooses the output size.`, next_step: "To keep resolution, set aspect_ratio to 'match_input' for the nearest supported shape or choose an explicit ratio. To let the model choose the size, omit resolution." };
   }
 
   if (args.outputFormat !== undefined && !caps.outputFormats.includes(args.outputFormat)) {
@@ -375,19 +425,21 @@ export function getUnsupportedModelOption(args: {
     return { message: `${who} does not support quality '${args.quality}'.`, next_step: `Choose one of these qualities: ${caps.qualities.join(", ")}.` };
   }
 
+  const { complexity } = args;
+  if (complexity !== undefined && !caps.complexities.includes(complexity)) {
+    const alternatives = modelsWhere((c) => c.complexities.includes(complexity), " or ");
+    return {
+      message: `${who} does not accept 'complexity'.`,
+      next_step: alternatives ? `Omit it or use ${alternatives}.` : `Choose a supported complexity: ${COMPLEXITIES.join(", ")}.`,
+    };
+  }
+
   if (args.temperature !== undefined && !caps.supportsTemperature) {
     return { message: `${who} does not accept 'temperature'; it is a Gemini-only option.`, next_step: `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.supportsTemperature)}.` };
   }
 
-  // Only `true` asks for something a model may not be able to do; `false` is
-  // what every model does anyway.
-  if (args.transparentBackground) {
-    if (!caps.supportsTransparentBackground) {
-      return { message: `${who} does not support transparent_background.`, next_step: `Use a model that supports it (${modelsWhere((c) => c.supportsTransparentBackground)}) with output_format png or webp.` };
-    }
-    if (args.outputFormat === "jpeg") {
-      return { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "Set output_format accordingly, or omit transparent_background." };
-    }
+  if (args.transparentBackground && args.outputFormat === "jpeg") {
+    return { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "For a transparent still image, set output_format to 'png' or 'webp' and use a matching output_path. Omit transparent_background only if an opaque result is acceptable." };
   }
 
   if (args.inputImageCount !== undefined && args.inputImageCount > caps.maxInputImages) {

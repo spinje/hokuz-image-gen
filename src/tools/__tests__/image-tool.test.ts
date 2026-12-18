@@ -91,13 +91,17 @@ describe("image tool pipeline", () => {
     generateMock.mockResolvedValueOnce(okResponse()).mockRejectedValueOnce(
       new ToolError(ErrorType.API_RATE_LIMIT, "Account limit reached.", "Wait until capacity is available.")
     );
-    const result = await harness.callTool(TOOL, { prompt: "p", output_path: tmp, num_images: 3 });
+    const result = await harness.callTool(TOOL, {
+      prompt: "p", output_path: tmp, num_images: 3, model: "gpt-image-2.6-flare", complexity: "low",
+    });
     const output = result.structuredContent as ImageToolOutput;
     expect(result.isError).toBeFalsy();
     expect(generateMock).toHaveBeenCalledTimes(2);
+    expect(output.settings).toMatchObject({ quality: "medium", complexity: "low" });
+    expect(firstText(result)).toContain("quality medium, complexity low");
     expect(output).toMatchObject({ status: "partial", issue: {
       code: "API_RATE_LIMIT", message: "Account limit reached.",
-      next_step: "Wait until capacity is available. Keep the 1 saved image(s). If making another request, set num_images to 2 for only the missing images.",
+      next_step: "Stop and report the partial result. Keep the saved files. Wait until capacity is available. Only after the user approves another paid attempt, set num_images to 2 for the missing images.",
     } });
     expect(output.images).toHaveLength(1);
     expect(firstText(result)).toContain(output.images[0].path);
@@ -108,11 +112,12 @@ describe("image tool pipeline", () => {
   it("preserves a first-request error without claiming generation never started", async () => {
     generateMock.mockRejectedValue(new ToolError(ErrorType.CONTENT_BLOCKED,
       "The provider reported a moderation block.", "Revise the prompt."));
-    const result = await harness.callTool(TOOL, { prompt: "p", output_path: tmp });
+    const result = await harness.callTool(TOOL, { prompt: "p", output_path: tmp, model: "gpt-image-2.6-sunburst" });
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toEqual({ status: "failed", images: [], issue: {
       code: "CONTENT_BLOCKED", message: "The provider reported a moderation block.", next_step: "Revise the prompt.",
-    }, settings: expect.objectContaining({ model: "gemini-3.1-flash-image" }) });
+    }, settings: expect.objectContaining({ model: "gpt-image-2.6-sunburst", complexity: "high" }) });
+    expect(firstText(result)).toContain("quality medium, complexity high");
     expect(firstText(result)).toContain("Revise the prompt.");
     expect(firstText(result)).not.toContain("Generation did not start");
   });
@@ -142,7 +147,7 @@ describe("image tool pipeline", () => {
     const result = await harness.callTool(TOOL, {
       prompt: "p",
       output_path: tmp,
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       aspect_ratio: "16:9",
       num_images: 2,
     });
@@ -186,7 +191,7 @@ describe("image tool pipeline", () => {
     const result = await harness.callTool(TOOL, {
       prompt: "p",
       output_path: tmp,
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       num_images: 2,
     });
 
@@ -312,7 +317,7 @@ describe("image tool pipeline", () => {
       generateMock
         .mockResolvedValueOnce({ images: [{ data: IMG, mimeType: "image/jpeg", width: 1264, height: 848 }] })
         .mockResolvedValueOnce({ images: [{ data: IMG, mimeType: "image/jpeg", width: 1536, height: 1024 }] });
-      const result = await call({ model: "gpt-image-2.5-flare", aspect_ratio: "3:2", num_images: 2 });
+      const result = await call({ model: "gpt-image-2.6-flare", aspect_ratio: "3:2", num_images: 2 });
 
       expect((result.structuredContent as ImageToolOutput).settings?.expected_size).toBe("1248x832");
       const [first, second] = imagesOf(result);
@@ -405,7 +410,10 @@ describe("inline previews through MCP", () => {
       filesAtFirstPreview = (await fs.readdir(tmp)).sort();
       throw new Error("arbitrary native details must not leak");
     });
-    const result = await harness.callTool(TOOL, { prompt: "p", model: "gpt-image-2.5-flare", output_path: path.join(tmp, "out.png"), num_images: 2, include_preview: true });
+    const result = await harness.callTool(TOOL, {
+      prompt: "p", model: "gpt-image-2.6-flare", output_path: path.join(tmp, "out.png"),
+      num_images: 2, transparent_background: true, include_preview: true,
+    });
     expect(filesAtFirstPreview).toEqual(["out-2.png", "out.png"]);
     expect(generateMock).toHaveBeenCalledTimes(1);
     expect(result.isError).toBeFalsy();
@@ -416,6 +424,7 @@ describe("inline previews through MCP", () => {
     expect(result.content[2].type).toBe("image");
     expect(result.content[1]).toMatchObject({ type: "text", text: expect.stringContaining(output.images[1].path) });
     expect(firstText(result)).toContain(output.images[0].preview_warning);
+    expect(firstText(result)).not.toContain("Transparency requested but unverified");
     expect(firstText(result)).not.toContain("arbitrary native details");
     for (const saved of output.images) expect(await fs.readFile(saved.path)).toEqual(bytes);
   });

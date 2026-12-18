@@ -25,7 +25,7 @@ function sizesAt1K(model: ImageModel): string {
 // matched in spot checks), and both OpenAI models derive the size alike.
 export const OUTPUT_SIZES_DESCRIPTION =
   `Expected output size (WxH) at 1K. Gemini (measured on Flash for every ratio; Pro and Lite matched in spot checks): ${sizesAt1K("gemini-3.1-flash-image")}. ` +
-  `OpenAI (exact; the size requested): ${sizesAt1K("gpt-image-2.5-flare")}. ` +
-  `2K: Gemini exactly doubles both edges (verified on Flash and Pro); OpenAI 16:9 is ${sizeOf("gpt-image-2.5-flare", "16:9", "2K")}. ` +
+  `OpenAI (exact; the size requested): ${sizesAt1K("gpt-image-2.6-flare")}. ` +
+  `2K: Gemini exactly doubles both edges (verified on Flash and Pro); OpenAI 16:9 is ${sizeOf("gpt-image-2.6-flare", "16:9", "2K")}. ` +
   "Gemini 0.5K and 4K: no measured size is published (the ratio is still applied). The result echoes the expectation as settings.expected_size " +
   "and each image's ratio error as images[].aspect_error_pct; resize or crop when an exact ratio matters.";
