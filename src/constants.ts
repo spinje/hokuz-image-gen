@@ -381,8 +381,14 @@ export function getUnsupportedModelOption(args: {
         next_step: "Confirm which requirement can change. Transparent output requires OpenAI and PNG or WebP. Choose 1K or 2K and a supported ratio such as 1:1 or 16:9. If all requirements are mandatory, use another workflow.",
       };
     }
+    const editHint = resolution && !aspectRatio ? " To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio." : "";
+    if (args.temperature !== undefined && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].supportsTemperature)) {
+      return {
+        message: "No supported model combines transparent_background=true with temperature.",
+        next_step: `Omit temperature and use an OpenAI model (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+      };
+    }
     if (!caps.supportsTransparentBackground) {
-      const editHint = resolution && !aspectRatio ? " To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio." : "";
       return {
         message: `${who} does not support transparent_background.`,
         next_step: `Use a model that supports it (${transparent.join(", ")}) with output_format png or webp.${editHint}`,

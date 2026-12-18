@@ -107,6 +107,17 @@ describe("getUnsupportedModelOption", () => {
     ).toBeNull();
   });
 
+  it("offers a usable correction when temperature conflicts with transparency", () => {
+    const request = { outputFormat: "png", transparentBackground: true } as const;
+    for (const model of ["gemini-3.1-flash-image", "gpt-image-2.6-flare"] as const) {
+      expect(getUnsupportedModelOption({ ...request, model, temperature: 0 })).toEqual({
+        message: "No supported model combines transparent_background=true with temperature.",
+        next_step: "Omit temperature and use an OpenAI model (gpt-image-2.6-flare, gpt-image-2.6-sunburst) with output_format png or webp.",
+      });
+    }
+    expect(getUnsupportedModelOption({ ...request, model: "gpt-image-2.6-flare" })).toBeNull();
+  });
+
   it("rejects transparent_background with jpeg, which has no alpha channel", () => {
     // Live behaviour: the API returns a hard 400 for this combination.
     expect(
