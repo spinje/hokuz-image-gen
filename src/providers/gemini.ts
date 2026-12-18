@@ -94,8 +94,7 @@ type GeminiRequestConfig = GenerationConfig & { resolution: Resolution; temperat
 /**
  * The settings a request is built from, which the tools also echo in their
  * result: the options Gemini takes, with its defaults for the ones the caller
- * omitted. quality and transparent_background are not sent (validation rejects
- * a value other than false), so they are not part of it.
+ * omitted. OpenAI-only options are excluded.
  */
 export function effectiveConfig(config: GenerationConfig): GeminiRequestConfig {
   return {

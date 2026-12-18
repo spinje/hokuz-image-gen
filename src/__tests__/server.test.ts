@@ -88,6 +88,7 @@ describe("published tool contract", () => {
       const settings = outputProperties.settings as { properties: Record<string, unknown>; required: string[] };
       expect(Object.keys(settings.properties).sort()).toEqual([
         "aspect_ratio",
+        "complexity",
         "expected_size",
         "match_error_pct",
         "matched_input_size",
@@ -154,9 +155,9 @@ describe("published tool contract", () => {
     for (const tool of tools) {
       const aspect = (tool.inputSchema.properties as Record<string, { description?: string }>).aspect_ratio.description;
       expect(aspect).toContain(`Gemini (measured on Flash for every ratio; Pro and Lite matched in spot checks): ${listFor("gemini-3.1-flash-image")}.`);
-      expect(aspect).toContain(`OpenAI (exact; the size requested): ${listFor("gpt-image-2.5-flare")}.`);
+      expect(aspect).toContain(`OpenAI (exact; the size requested): ${listFor("gpt-image-2.6-flare")}.`);
       expect(aspect).toContain(
-        `OpenAI 16:9 is ${expectedSize({ model: "gpt-image-2.5-flare", aspectRatio: "16:9", resolution: "2K", outputFormat: "jpeg" })}.`
+        `OpenAI 16:9 is ${expectedSize({ model: "gpt-image-2.6-flare", aspectRatio: "16:9", resolution: "2K", outputFormat: "jpeg" })}.`
       );
       // The two providers' grids differ, so the lists above are not one list twice.
       expect(aspect).toContain("16:9 1376x768");
@@ -175,7 +176,22 @@ describe("published tool contract", () => {
     expect(instructions).toContain("image_paths");
     expect(instructions).toContain("HTTP(S)");
     expect(instructions).toContain("do not download");
+    expect(instructions).toContain("issue.next_step");
+    expect(instructions).toContain("images[].path");
     expect(instructions!.length).toBeLessThanOrEqual(CLAUDE_CODE_TEXT_CAP);
+  });
+
+  it("publishes the prompt ceilings and file format exceptions on both tools", async () => {
+    const { tools } = await harness.client.listTools();
+    for (const tool of tools) {
+      const fields = tool.inputSchema.properties as Record<string, { description: string; maxLength?: number }>;
+      expect(fields.prompt.maxLength).toBe(50_000);
+      expect(fields.prompt.description).toMatch(/OpenAI.*32,000.*Gemini.*50,000/);
+      if (tool.name === "hokuz_edit_image") expect(fields.prompt.description).toContain("each line break as two characters");
+      expect(fields.output_path.description).toContain(".svg");
+      expect(fields.output_path.description).toContain(".gif");
+      expect(fields.output_format.description).toContain("overrides");
+    }
   });
 
   it("publishes optional params with enums and defaults, and only prompt/output_path as required", async () => {
@@ -189,14 +205,22 @@ describe("published tool contract", () => {
       string,
       { enum?: string[]; default?: unknown; type?: string }
     >;
-    expect(props.model.enum).toEqual([
+    const models = [
       "gemini-3.1-flash-image",
       "gemini-3.1-flash-lite-image",
       "gemini-3-pro-image",
-      "gpt-image-2.5-flare",
-      "gpt-image-2.5-sunburst",
-    ]);
-    expect(props.model.default).toBe("gemini-3.1-flash-image");
+      "gpt-image-2.6-flare",
+      "gpt-image-2.6-sunburst",
+    ];
+    for (const tool of tools) {
+      const fields = tool.inputSchema.properties as typeof props;
+      expect(fields.model).toMatchObject({ enum: models, default: "gemini-3.1-flash-image" });
+      expect(fields.complexity.enum).toEqual(["low", "medium", "high"]);
+      expect(fields.complexity).not.toHaveProperty("default");
+      expect(tool.outputSchema?.properties?.settings).toMatchObject({
+        properties: { model: { enum: models }, complexity: { enum: fields.complexity.enum } },
+      });
+    }
     expect(props.aspect_ratio.default).toBe("1:1");
     // Generate has no input whose shape could be matched.
     expect(props.aspect_ratio.enum).toEqual([...ASPECT_RATIOS]);

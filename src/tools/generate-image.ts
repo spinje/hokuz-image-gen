@@ -2,7 +2,7 @@
  * Generate Image Tool Implementation
  *
  * Generates images from text prompts using either Google's Nano Banana models
- * (Gemini Interactions API) or OpenAI's GPT Image 2.5 models, selected with
+ * (Gemini Interactions API) or OpenAI's GPT Image 2.6 models, selected with
  * the `model` parameter.
  */
 
@@ -10,9 +10,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { GenerateImageInputSchema } from "../schemas/generate.js";
 import { ImageToolOutputSchema } from "../schemas/output.js";
 import { generateImage, validateGenerationConfig, requireProviderKey } from "../providers/index.js";
-import { inferOutputFormatFromPath } from "../services/file-utils.js";
+import { inferOutputFormatFromPath, preflightOutputPath } from "../services/file-utils.js";
 import { acquireImageOperation, throwIfImageCancelled } from "../services/image-operation.js";
-import { resolveOutputDestination } from "../services/path-policy.js";
 import type { GenerationConfig } from "../types.js";
 import {
   IMAGE_TOOL_ANNOTATIONS,
@@ -25,18 +24,18 @@ import { DEFAULTS } from "../constants.js";
 /**
  * Tool description for LLM discoverability
  */
-const TOOL_DESCRIPTION = `Generate images from a text prompt with Google Nano Banana (Gemini) or OpenAI GPT Image 2.5 models and save them as files. Unsupported model/option combinations are rejected before any API call, naming the supported values; nothing is silently downgraded.
+const TOOL_DESCRIPTION = `Generate still images from text with Gemini (Nano Banana) or OpenAI GPT Image 2.6 and save them locally. Unsupported model options fail before any provider request. For SVG or GIF, use another tool.
 
 - aspect_ratio is a target: its field lists sizes per ratio; images[].aspect_error_pct is the drift. Resize or crop for an exact ratio.
-- status: complete, partial or failed; partial/failed carry an issue with what happened and the next step. Nothing is retried automatically.
+- Check status even on success. For partial or failed results, keep images[].path and follow issue.next_step. Never retry automatically.
 - SERVER_BUSY: one image call runs at a time; retry after it finishes. No request was sent.
 - A model whose provider key is not configured fails at call time.
 
 ${MODEL_GUIDE}
 
 Examples:
-- Sticker: model="gpt-image-2.5-flare", transparent_background=true, output_path="~/stickers/logo.png"
-- Poster with text: model="gpt-image-2.5-sunburst", quality="high", aspect_ratio="2:3"`;
+- Sticker: model="gpt-image-2.6-flare", transparent_background=true, output_path="~/stickers/logo.png"
+- Poster with text: model="gpt-image-2.6-sunburst", quality="high", aspect_ratio="2:3"`;
 
 /**
  * Register the generate_image tool with the MCP server
@@ -78,15 +77,16 @@ export function registerGenerateImageTool(server: McpServer): void {
           outputFormat,
           temperature: params.temperature,
           quality: params.quality,
+          complexity: params.complexity,
           transparentBackground: params.transparent_background,
         };
 
         // Validate model options before any API call (fail fast, no downgrades)
-        validateGenerationConfig(config);
+        validateGenerationConfig(config, { prompt: params.prompt });
         throwIfImageCancelled(signal);
         requireProviderKey(model);
         release = acquireImageOperation();
-        await resolveOutputDestination(params.output_path);
+        await preflightOutputPath(params.output_path, params.output_format, model);
 
         pipelineStarted = true;
         return await runImageTool({

@@ -95,37 +95,43 @@ describe("settings echo", () => {
     sdk.generate.mockResolvedValue({ created: 0, data: [{ b64_json: IMG }], size: "1360x768", output_format: "png" });
 
     const result = await harness.callTool("hokuz_generate_image", {
-      prompt: "p", output_path: path.join(tmp, "logo.png"), model: "gpt-image-2.5-flare",
+      prompt: "p", output_path: path.join(tmp, "logo.png"), model: "gpt-image-2.6-flare",
       aspect_ratio: "16:9", transparent_background: true,
     });
 
     const [request] = sdk.generate.mock.calls[0];
     expect(request).toMatchObject({
-      size: "1360x768", quality: DEFAULTS.quality, output_format: "png", background: "transparent",
+      size: "1360x768", quality: DEFAULTS.quality, complexity: "high", output_format: "png", background: "transparent",
     });
     expect(settingsOf(result)).toEqual({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       aspect_ratio: "16:9",
       resolution: "1K",
       expected_size: request.size,
       output_format: request.output_format,
       quality: request.quality,
+      complexity: request.complexity,
       transparent_background: true,
     });
     expect(settingsLineOf(result)).toBe(
-      "Settings: gpt-image-2.5-flare, aspect_ratio 16:9 (target; delivered pixel size per image above), 1K, expected_size 1360x768, png, quality medium, transparent_background true"
+      "Settings: gpt-image-2.6-flare, aspect_ratio 16:9 (target; delivered pixel size per image above), 1K, expected_size 1360x768, png, quality medium, complexity high, transparent_background true"
     );
   });
 
-  it("echoes an opaque OpenAI background as false rather than omitting it", async () => {
+  it("sends Sunburst with independent quality and complexity and echoes the opaque background", async () => {
     sdk.generate.mockResolvedValue({ created: 0, data: [{ b64_json: IMG }], size: "1024x1024" });
 
     const result = await harness.callTool("hokuz_generate_image", {
-      prompt: "p", output_path: tmp, model: "gpt-image-2.5-sunburst", quality: "high",
+      prompt: "p", output_path: tmp, model: "gpt-image-2.6-sunburst", quality: "high", complexity: "medium",
     });
 
-    expect(sdk.generate.mock.calls[0][0]).toMatchObject({ quality: "high", background: "opaque" });
-    expect(settingsOf(result)).toMatchObject({ quality: "high", transparent_background: false });
+    const [request] = sdk.generate.mock.calls[0];
+    expect(request).toMatchObject({
+      model: "gpt-image-2.6-sunburst", quality: "high", complexity: "medium", background: "opaque",
+    });
+    expect(settingsOf(result)).toMatchObject({
+      model: request.model, quality: request.quality, complexity: request.complexity, transparent_background: false,
+    });
     expect(settingsOf(result)).not.toHaveProperty("temperature");
   });
 
@@ -149,20 +155,20 @@ describe("settings echo", () => {
     sdk.edit.mockResolvedValue({ created: 0, data: [{ b64_json: IMG }], size: "1536x1024" });
 
     const result = await harness.callTool("hokuz_edit_image", {
-      prompt: "p", image_paths: [input], output_path: tmp, model: "gpt-image-2.5-flare",
+      prompt: "p", image_paths: [input], output_path: tmp, model: "gpt-image-2.6-flare",
     });
 
-    expect(sdk.edit.mock.calls[0][0]).toMatchObject({ size: "auto", quality: DEFAULTS.quality, background: "opaque" });
+    expect(sdk.edit.mock.calls[0][0]).toMatchObject({ size: "auto", quality: DEFAULTS.quality, complexity: "high", background: "opaque" });
     expect(settingsOf(result)).toEqual({
-      model: "gpt-image-2.5-flare", aspect_ratio: "auto", output_format: "jpeg",
-      quality: DEFAULTS.quality, transparent_background: false,
+      model: "gpt-image-2.6-flare", aspect_ratio: "auto", output_format: "jpeg",
+      quality: DEFAULTS.quality, complexity: "high", transparent_background: false,
     });
     // The delivered size is known, but with no requested ratio there is no error to report.
     expect((result.structuredContent as ImageToolOutput).images).toEqual([
       { path: expect.any(String), format: "jpeg", width: 1536, height: 1024 },
     ]);
     expect(settingsLineOf(result)).toBe(
-      "Settings: gpt-image-2.5-flare, aspect_ratio auto, jpeg, quality medium, transparent_background false"
+      "Settings: gpt-image-2.6-flare, aspect_ratio auto, jpeg, quality medium, complexity high, transparent_background false"
     );
   });
 
@@ -198,13 +204,13 @@ describe("settings echo", () => {
 
       const result = await harness.callTool("hokuz_edit_image", {
         prompt: "p", image_paths: [input], output_path: tmp, aspect_ratio: "match_input",
-        model: "gpt-image-2.5-flare", resolution: "2K",
+        model: "gpt-image-2.6-sunburst", resolution: "2K", complexity: "low",
       });
 
       const [request] = sdk.edit.mock.calls[0];
-      expect(request.size).toBe("1536x2736");
+      expect(request).toMatchObject({ model: "gpt-image-2.6-sunburst", size: "1536x2736", complexity: "low" });
       expect(settingsOf(result)).toEqual({
-        model: "gpt-image-2.5-flare",
+        model: request.model,
         aspect_ratio: "9:16",
         matched_input_size: "256x2048",
         match_error_pct: -77.78,
@@ -212,19 +218,20 @@ describe("settings echo", () => {
         expected_size: request.size,
         output_format: "jpeg",
         quality: DEFAULTS.quality,
+        complexity: request.complexity,
         transparent_background: false,
       });
       // aspect_error_pct is still measured against the ratio sent (1536x2736 is -0.19% from 9:16).
       expect((result.structuredContent as ImageToolOutput).images[0]).toMatchObject({ width: 1536, height: 2736, aspect_error_pct: -0.19 });
       expect(settingsLineOf(result)).toBe(
-        "Settings: gpt-image-2.5-flare, aspect_ratio 9:16 (nearest supported to input 256x2048, -77.78% vs 9:16; target; delivered pixel size per image above), 2K, expected_size 1536x2736, jpeg, quality medium, transparent_background false"
+        "Settings: gpt-image-2.6-sunburst, aspect_ratio 9:16 (nearest supported to input 256x2048, -77.78% vs 9:16; target; delivered pixel size per image above), 2K, expected_size 1536x2736, jpeg, quality medium, complexity low, transparent_background false"
       );
     });
   });
 
   it("carries no settings when the call is rejected before generation", async () => {
     const result = await harness.callTool("hokuz_generate_image", {
-      prompt: "p", output_path: tmp, model: "gpt-image-2.5-flare", temperature: 0.5,
+      prompt: "p", output_path: tmp, model: "gpt-image-2.6-flare", temperature: 0.5,
     });
 
     expect(result.structuredContent).toMatchObject({ status: "failed", issue: { code: "INVALID_MODEL_OPTION" } });

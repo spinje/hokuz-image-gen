@@ -2,7 +2,7 @@
  * Edit Image Tool Implementation
  *
  * Edits existing images using text prompts with either Google's Nano Banana
- * models (Gemini Interactions API) or OpenAI's GPT Image 2.5 models, selected
+ * models (Gemini Interactions API) or OpenAI's GPT Image 2.6 models, selected
  * with the `model` parameter. Supports style transfer, image modification, and
  * multi-image composition.
  */
@@ -12,10 +12,10 @@ import { EditImageInputSchema } from "../schemas/edit.js";
 import { ImageToolOutputSchema } from "../schemas/output.js";
 import { editImage, validateGenerationConfig, requireProviderKey } from "../providers/index.js";
 import { acquireImageOperation, throwIfImageCancelled } from "../services/image-operation.js";
-import { resolveOutputDestination } from "../services/path-policy.js";
 import {
   inferOutputFormatFromPath,
   loadInputImage,
+  preflightOutputPath,
 } from "../services/file-utils.js";
 import { ErrorType, ToolError, type GenerationConfig, type InputImage } from "../types.js";
 import {
@@ -30,12 +30,12 @@ import { displayedPixelSize, type PixelSize } from "../services/image-size.js";
 /**
  * Tool description for LLM discoverability
  */
-const TOOL_DESCRIPTION = `Edit or combine images from a text instruction with Gemini (Nano Banana) or OpenAI GPT Image 2.5 models, saving a file: style transfer, object changes, colorization, composition. Unsupported model/option combinations are rejected before inputs load or any API call, naming the supported values; nothing is silently downgraded.
+const TOOL_DESCRIPTION = `Edit or combine reference images with Gemini (Nano Banana) or OpenAI GPT Image 2.6 and save local still images. Unsupported model options fail before inputs load or any provider request. For SVG or GIF output, use another tool.
 
 - Edits are generative, not pixel-identical: details beyond the request can change. There is no mask: name the region to change and what must stay, then inspect the result before reporting what changed.
 - "Remove the background" only replaces it; a transparent result needs an OpenAI model, transparent_background=true and png/webp.
 - aspect_ratio is a target: its field lists sizes per ratio; images[].aspect_error_pct is the drift. Resize or crop for an exact ratio.
-- status: complete, partial or failed; partial/failed carry an issue with what happened and the next step. Nothing is retried automatically.
+- Check status even on success. For partial or failed results, keep images[].path and follow issue.next_step. Never retry automatically.
 - SERVER_BUSY: one image call runs at a time; retry after it finishes. No input loaded, no request sent.
 - A model whose provider key is not configured fails at call time.
 
@@ -103,6 +103,7 @@ export function registerEditImageTool(server: McpServer): void {
           outputFormat,
           temperature: params.temperature,
           quality: params.quality,
+          complexity: params.complexity,
           transparentBackground: params.transparent_background,
         };
 
@@ -110,14 +111,15 @@ export function registerEditImageTool(server: McpServer): void {
         // fast). match_input will resolve to one of the model's own ratios, so
         // any of them stands in for it here: it is an explicit ratio as far as
         // the other rules (OpenAI's resolution rule) are concerned.
+        const validation = { prompt: params.prompt, inputImageCount: params.image_paths.length };
         validateGenerationConfig(
           matchInput ? { ...config, aspectRatio: IMAGE_MODEL_CAPABILITIES[model].aspectRatios[0] } : config,
-          { inputImageCount: params.image_paths.length }
+          validation
         );
         throwIfImageCancelled(signal);
         requireProviderKey(model);
         release = acquireImageOperation();
-        await resolveOutputDestination(params.output_path);
+        await preflightOutputPath(params.output_path, params.output_format, model);
 
         // Load the input images in order; the loader checks each one's type
         // and size against the model before reading it.
@@ -132,7 +134,7 @@ export function registerEditImageTool(server: McpServer): void {
             // Before the remaining inputs load: an unreadable size fails fast.
             matchedInput = firstInputSize(image, imagePath);
             config = { ...config, aspectRatio: nearestAspectRatio(model, matchedInput.width, matchedInput.height) };
-            validateGenerationConfig(config, { inputImageCount: params.image_paths.length });
+            validateGenerationConfig(config, validation);
           }
         }
 

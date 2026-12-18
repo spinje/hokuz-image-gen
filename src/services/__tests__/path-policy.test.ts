@@ -14,6 +14,18 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllEnvs(); await fs.rm(tmp, { recursive: true, force: true }); });
 
 describe("output root", () => {
+  it("suggests a relative path without disclosing the configured root", async () => {
+    await fs.writeFile(path.join(root, "file"), "existing");
+    for (const target of ["../out.svg", "file/out.gif"]) {
+      const error = await resolveOutputDestination(target).catch(error => error);
+      expect(error.issue).toMatchObject({
+        code: "FILE_WRITE_ERROR", message: expect.stringContaining(target),
+        next_step: expect.stringContaining("relative output_path"),
+      });
+      expect(JSON.stringify(error.issue)).not.toContain(await fs.realpath(root));
+    }
+  });
+
   it("rejects a file used as an explicitly requested directory", async () => {
     await fs.writeFile(path.join(root, "notes.txt"), "keep this");
     await expect(resolveOutputDestination("notes.txt/"))

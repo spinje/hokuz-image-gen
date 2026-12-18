@@ -6,6 +6,7 @@
 import { z } from "zod";
 import {
   ASPECT_RATIOS,
+  COMPLEXITIES,
   IMAGE_MODELS,
   OUTPUT_FORMATS,
   QUALITIES,
@@ -78,6 +79,7 @@ export const ImageToolOutputSchema = z.object({
         .describe("Pixel size (WxH) the requests were expected to deliver: on OpenAI the exact size requested; on Gemini a prediction from sizes measured on Flash at 1K (2K exactly double; Pro and Lite matched in spot checks). Absent when no size is known in advance: aspect_ratio auto, or Gemini 0.5K/4K, where no measured size is published (the ratio is still applied). images[].width/height are what was delivered; a different delivered size is also named on that image's text line"),
       output_format: z.enum(OUTPUT_FORMATS).describe("Format requested and saved"),
       quality: z.enum(QUALITIES).optional().describe("OpenAI models only: the quality requested, including the default when none was given"),
+      complexity: z.enum(COMPLEXITIES).optional().describe("Planning effort sent to OpenAI, including high when omitted by the caller. Absent for Gemini."),
       temperature: z.number().optional().describe("Gemini models only: the temperature requested, including the default when none was given"),
       transparent_background: z.boolean().optional().describe("OpenAI models only: whether a transparent background was requested"),
     })

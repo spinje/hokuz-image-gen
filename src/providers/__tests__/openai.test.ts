@@ -3,7 +3,7 @@ import { APIConnectionError, APIError } from "openai";
 import { IMAGE_MODEL_CAPABILITIES } from "../../constants.js";
 import { ErrorType, ToolError, type GenerationConfig } from "../../types.js";
 
-const FLARE = IMAGE_MODEL_CAPABILITIES["gpt-image-2.5-flare"];
+const FLARE = IMAGE_MODEL_CAPABILITIES["gpt-image-2.6-flare"];
 
 const { generateMock, editMock, ctorMock } = vi.hoisted(() => ({
   generateMock: vi.fn(),
@@ -32,7 +32,7 @@ const IMG_A = Buffer.from("image-a").toString("base64");
 const IMG_B = Buffer.from("image-b").toString("base64");
 
 const baseConfig: GenerationConfig = {
-  model: "gpt-image-2.5-flare",
+  model: "gpt-image-2.6-flare",
   aspectRatio: "16:9",
   resolution: "1K",
   outputFormat: "jpeg",
@@ -94,7 +94,7 @@ describe("openaiSize", () => {
 
 describe("expectedSize", () => {
   it("is the size the request is sent with, for every model, ratio and resolution", () => {
-    for (const model of ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"] as const) {
+    for (const model of ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"] as const) {
       const caps = IMAGE_MODEL_CAPABILITIES[model];
       for (const aspectRatio of caps.aspectRatios) {
         for (const resolution of caps.resolutions) {
@@ -129,11 +129,12 @@ describe("generateImage request shape", () => {
 
     expect(generateMock).toHaveBeenCalledTimes(1);
     expect(generateMock.mock.calls[0][0]).toEqual({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       prompt: "a prompt",
       n: 1,
       size: "1360x768",
       quality: "medium",
+      complexity: "high",
       output_format: "jpeg",
       background: "opaque",
     });
@@ -150,11 +151,12 @@ describe("generateImage request shape", () => {
     });
 
     expect(generateMock.mock.calls[0][0]).toEqual({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       prompt: "a prompt",
       n: 1,
       size: "1024x1024",
       quality: "medium",
+      complexity: "high",
       output_format: "png",
       background: "transparent",
     });
@@ -170,11 +172,13 @@ describe("generateImage request shape", () => {
       aspectRatio: "1:1",
       resolution: undefined,
       quality: undefined,
+      complexity: "low",
     });
 
     expect(generateMock.mock.calls[0][0]).toMatchObject({
       size: "1024x1024",
       quality: "medium",
+      complexity: "low",
     });
   });
 });
@@ -187,11 +191,12 @@ describe("editImage request shape", () => {
 
     const { image, ...request } = editMock.mock.calls[0][0];
     expect(request).toEqual({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       prompt: "make it blue",
       n: 1,
       size: "1360x768",
       quality: "medium",
+      complexity: "high",
       output_format: "jpeg",
       background: "opaque",
     });
@@ -214,11 +219,12 @@ describe("editImage request shape", () => {
 
     const request = editMock.mock.calls[0][0];
     expect(request).toMatchObject({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       prompt: "make it blue",
       n: 1,
       size: "auto",
       quality: "medium",
+      complexity: "high",
       output_format: "jpeg",
       background: "opaque",
     });
@@ -234,27 +240,30 @@ describe("editImage request shape", () => {
 });
 
 describe("response parsing", () => {
-  it("reports the returned pixel size and the cost estimated from token counts", async () => {
-    generateMock.mockResolvedValue(
+  it("reports the returned pixel size and prices the 2.6 edit tokens once", async () => {
+    editMock.mockResolvedValue(
       okResponse({
+        size: "1024x1024",
         usage: {
-          input_tokens: 1039,
-          input_tokens_details: { text_tokens: 15, image_tokens: 1024 },
-          output_tokens: 229,
-          total_tokens: 1268,
+          input_tokens: 1095,
+          input_tokens_details: { text_tokens: 71, image_tokens: 1024 },
+          output_tokens: 1449,
+          total_tokens: 2544,
         },
       })
     );
 
-    const response = await generateImage("p", baseConfig);
+    const response = await editImage("p", [{ data: IMG_A, mimeType: "image/png" }], {
+      ...baseConfig, aspectRatio: "1:1",
+    });
 
     expect(response.images).toEqual([
-      { data: IMG_A, mimeType: "image/jpeg", width: 1360, height: 768 },
+      { data: IMG_A, mimeType: "image/jpeg", width: 1024, height: 1024 },
     ]);
-    // 15 text @ $5/M + 1024 image @ $8/M + 229 output @ $30/M per million tokens.
-    expect(response.usage?.inputTokens).toBe(1039);
-    expect(response.usage?.outputTokens).toBe(229);
-    expect(response.usage?.estimatedCostUsd).toBeCloseTo(0.015137, 9);
+    // 2.6 edit sample. The 1,449 tokens already include medium-quality pricing.
+    expect(response.usage?.inputTokens).toBe(1095);
+    expect(response.usage?.outputTokens).toBe(1449);
+    expect(response.usage?.estimatedCostUsd).toBe(0.052017);
     // The counts above are what produced that cost, unlike Gemini's per-image price.
     expect(response.usage?.costBasis).toBe("tokens");
   });
@@ -393,7 +402,7 @@ describe("API key resolution", () => {
 
     await expect(generateImage("p", baseConfig)).rejects.toMatchObject({
       issue: expect.objectContaining({ code: ErrorType.MISSING_API_KEY }),
-      message: "The server has no OpenAI API key, so 'gpt-image-2.5-flare' cannot be used.",
+      message: "The server has no OpenAI API key, so 'gpt-image-2.6-flare' cannot be used.",
     });
     expect(ctorMock).not.toHaveBeenCalled();
     expect(generateMock).not.toHaveBeenCalled();

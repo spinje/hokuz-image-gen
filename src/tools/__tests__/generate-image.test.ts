@@ -70,8 +70,7 @@ describe(TOOL, () => {
 
     expect(result.isError).toBeFalsy();
     expect(generateMock).toHaveBeenCalledTimes(1);
-    // temperature and quality have no schema default: the provider that owns
-    // the option applies its own, so the config carries neither.
+    // The provider applies its own defaults after validation.
     expect(generateMock).toHaveBeenCalledWith("a lake", {
       model: DEFAULTS.model,
       aspectRatio: DEFAULTS.aspectRatio,
@@ -79,6 +78,7 @@ describe(TOOL, () => {
       temperature: undefined,
       outputFormat: DEFAULTS.outputFormat,
       quality: undefined,
+      complexity: undefined,
       transparentBackground: undefined,
     }, expect.any(AbortSignal));
 
@@ -139,25 +139,32 @@ describe(TOOL, () => {
     expect(unknown.isError).toBe(true);
     expect(firstText(unknown)).toMatch(/Invalid arguments/);
 
+    const vector = await harness.callTool(TOOL, { prompt: "p", output_path: tmp, output_format: "svg" });
+    expect(vector.isError).toBe(true);
+    expect(firstText(vector)).toContain("For SVG or GIF output, use another tool.");
     expect(generateMock).not.toHaveBeenCalled();
   });
 
-  it("passes a provider-specific option through untouched, defaulting neither", async () => {
+  it("rejects retired Flare at the schema boundary and forwards the replacement unchanged", async () => {
     generateMock.mockResolvedValue(okResponse());
 
-    await harness.callTool(TOOL, {
-      prompt: "p",
-      output_path: tmp,
-      model: "gpt-image-2.5-flare",
-      quality: "high",
-    });
+    const args = { prompt: "p", output_path: tmp, quality: "high" };
+    const retired = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.5-flare" });
+    expect(retired.isError).toBe(true);
+    expect(firstText(retired)).toMatch(/Invalid arguments.*gpt-image-2\.6-flare.*model/s);
+    expect(firstText(retired)).toContain("replaced 'gpt-image-2.5-flare' with 'gpt-image-2.6-flare'");
+    expect(generateMock).not.toHaveBeenCalled();
 
+    const result = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.6-flare" });
+    expect(result.structuredContent).toMatchObject({ status: "complete" });
+    expect(generateMock).toHaveBeenCalledTimes(1);
     expect(generateMock.mock.calls[0][1]).toEqual({
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       aspectRatio: DEFAULTS.aspectRatio,
       resolution: DEFAULTS.resolution,
       outputFormat: DEFAULTS.outputFormat,
       quality: "high",
+      complexity: undefined,
       temperature: undefined,
     });
   });
@@ -168,7 +175,7 @@ describe(TOOL, () => {
     const result = await harness.callTool(TOOL, {
       prompt: "a sticker",
       output_path: path.join(tmp, "sticker.jpg"),
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       output_format: "png",
       transparent_background: true,
     });
@@ -185,13 +192,84 @@ describe(TOOL, () => {
     expect(await fs.readdir(tmp)).toEqual(["sticker.png"]);
   });
 
+  it.each(["logo.SVG", ".svg"])("rejects implicit %s without spending and honors an explicit raster choice", async name => {
+    generateMock.mockResolvedValue(okResponse());
+    const args = { prompt: "logo", output_path: path.join(tmp, name), model: "gpt-image-2.6-flare" };
+    const rejected = await harness.callTool(TOOL, args);
+    expect(rejected.isError).toBe(true);
+    expect(rejected.structuredContent).toEqual({
+      status: "failed", images: [],
+      issue: {
+        code: "INVALID_MODEL_OPTION",
+        message: "output_path ends in '.svg'. This tool cannot save SVG files. Generation did not start.",
+        next_step: "For vector artwork, use an SVG exporter. If a still image is acceptable, change output_path to end in .jpg, .png or .webp.",
+      },
+    });
+    expect(firstText(rejected)).toContain("This tool cannot save SVG files.");
+    expect(firstText(rejected)).toContain("change output_path to end in .jpg, .png or .webp.");
+    expect(generateMock).not.toHaveBeenCalled();
+    expect(await fs.readdir(tmp)).toEqual([]);
+
+    const accepted = await harness.callTool(TOOL, { ...args, output_format: "png" });
+    expect(accepted.structuredContent).toMatchObject({
+      status: "complete", images: [{ path: path.join(tmp, path.parse(name).name + ".png"), format: "png" }],
+    });
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    expect(generateMock.mock.calls[0][1].outputFormat).toBe("png");
+  });
+
+  it("preserves directory intent for ambiguous suffixes under the output root", async () => {
+    vi.stubEnv("HOKUZ_OUTPUT_ROOT", tmp);
+    generateMock.mockResolvedValue(okResponse());
+    await fs.mkdir(path.join(tmp, "assets.gif"));
+    for (const output_path of ["assets.gif", "new.svg/"]) {
+      const result = await harness.callTool(TOOL, { prompt: "p", output_path });
+      expect(result.structuredContent).toMatchObject({ status: "complete", settings: { output_format: "jpeg" } });
+      expect(await fs.readdir(path.join(tmp, output_path))).toEqual([expect.stringMatching(/^image-.*\.jpg$/)]);
+    }
+    const png = await harness.callTool(TOOL, {
+      prompt: "p", output_path: "assets.png/", model: "gpt-image-2.6-flare", transparent_background: true,
+    });
+    expect(png.structuredContent).toMatchObject({ status: "complete", settings: { output_format: "png" } });
+    expect(generateMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("counts Unicode code points, preserves the prompt and keeps the larger Gemini ceiling", async () => {
+    generateMock.mockResolvedValue(okResponse());
+    const prompt = "🎵".repeat(32_000);
+    const args = { model: "gpt-image-2.6-sunburst", prompt, output_path: tmp };
+    const rejected = await harness.callTool(TOOL, { ...args, prompt: prompt + "x" });
+    expect(rejected.structuredContent).toEqual({
+      status: "failed", images: [],
+      issue: {
+        code: "INVALID_MODEL_OPTION",
+        message: "prompt has 32,001 characters. The limit for 'gpt-image-2.6-sunburst' is 32,000. Generation did not start.",
+        next_step: "Shorten prompt by at least 1 character. Preserve required text and constraints, then submit the revised request.",
+      },
+    });
+    expect(firstText(rejected)).toContain("Shorten prompt by at least 1 character.");
+    expect(firstText(rejected)).not.toContain("🎵");
+    const geminiPrompt = "🎵".repeat(50_000);
+    const tooLong = await harness.callTool(TOOL, { prompt: geminiPrompt + "x", output_path: tmp });
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.structuredContent).toBeUndefined();
+    expect(firstText(tooLong)).toContain("Input validation error");
+    expect(firstText(tooLong)).toContain("50,000");
+    expect(generateMock).not.toHaveBeenCalled();
+    const accepted = await harness.callTool(TOOL, args);
+    expect(accepted.structuredContent).toMatchObject({ status: "complete" });
+    const gemini = await harness.callTool(TOOL, { prompt: geminiPrompt, output_path: tmp });
+    expect(gemini.structuredContent).toMatchObject({ status: "complete" });
+    expect(generateMock.mock.calls.map(([text]) => text)).toEqual([prompt, geminiPrompt]);
+  });
+
   it("takes the output format from the output_path's extension when none is given", async () => {
     generateMock.mockResolvedValue(okResponse());
 
     const result = await harness.callTool(TOOL, {
       prompt: "a sticker",
       output_path: path.join(tmp, "logo.png"),
-      model: "gpt-image-2.5-flare",
+      model: "gpt-image-2.6-flare",
       transparent_background: true,
     });
 

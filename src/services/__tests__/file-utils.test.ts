@@ -28,7 +28,7 @@ const save = (output: string, format: typeof OUTPUT_FORMATS[number], index = 0) 
   saveBase64Image(Buffer.from("image bytes").toString("base64"), output, format, index);
 
 const GEMINI = "gemini-3.1-flash-image" as const;
-const OPENAI = "gpt-image-2.5-flare" as const;
+const OPENAI = "gpt-image-2.6-flare" as const;
 /** gemini-3.1-flash-image's `maxInputImageBytes`. */
 const GEMINI_LIMIT = 7 * 1024 * 1024;
 const GEMINI_FORMATS = "jpeg, png, webp, gif, heic, heif";

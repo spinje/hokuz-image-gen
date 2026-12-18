@@ -1,5 +1,5 @@
 /**
- * OpenAI GPT Image 2.5 client.
+ * OpenAI GPT Image 2.6 client.
  *
  * Uses the Images API (client.images.generate / client.images.edit). Pixel
  * sizes are derived here from the public aspect_ratio + resolution tokens
@@ -16,6 +16,7 @@ import {
   ENV_VARS,
   MIME_TYPES,
   OPENAI_PRICE_PER_MILLION_TOKENS,
+  type Complexity,
   type ImageModel,
   type Quality,
   type Resolution,
@@ -58,7 +59,7 @@ export function openaiSize(config: GenerationConfig): string {
 }
 
 /** Human-readable provider name, for the startup banner. */
-export const label = "OpenAI (GPT Image 2.5)";
+export const label = "OpenAI (GPT Image 2.6)";
 
 /** Whether this provider can be used at all; never throws. */
 export function hasApiKey(): boolean {
@@ -107,13 +108,14 @@ function getClient(model: ImageModel): OpenAI {
  */
 export function effectiveConfig(
   config: GenerationConfig
-): GenerationConfig & { quality: Quality; transparentBackground: boolean } {
+): GenerationConfig & { quality: Quality; complexity: Complexity; transparentBackground: boolean } {
   return {
     model: config.model,
     aspectRatio: config.aspectRatio,
     resolution: config.aspectRatio ? config.resolution ?? DEFAULTS.resolution : undefined,
     outputFormat: config.outputFormat,
     quality: config.quality ?? DEFAULTS.quality,
+    complexity: config.complexity ?? DEFAULTS.complexity,
     transparentBackground: config.transparentBackground ?? false,
   };
 }
@@ -137,6 +139,7 @@ function buildCommonParams(config: GenerationConfig) {
     n: 1,
     size: openaiSize(request),
     quality: request.quality,
+    complexity: request.complexity,
     output_format: request.outputFormat,
     background: request.transparentBackground ? ("transparent" as const) : ("opaque" as const),
   };

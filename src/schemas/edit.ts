@@ -4,14 +4,13 @@
 
 import { z } from "zod";
 import {
-  IMAGE_MODELS,
   ASPECT_RATIOS,
   RESOLUTIONS,
-  OUTPUT_FORMATS,
-  QUALITIES,
   DEFAULTS,
   LIMITS,
 } from "../constants.js";
+import { ComplexitySchema, ModelSchema, QualitySchema } from "./model-options.js";
+import { OutputFormatSchema, OutputPathSchema, promptSchema } from "./shared-input.js";
 import { OUTPUT_SIZES_DESCRIPTION } from "./output-sizes.js";
 
 /**
@@ -24,16 +23,10 @@ const EDIT_ASPECT_RATIOS = ["auto", "match_input", ...ASPECT_RATIOS] as const;
  */
 export const EditImageInputSchema = z
   .object({
-    prompt: z
-      .string()
-      .min(1, "Prompt cannot be empty")
-      .max(
-        LIMITS.maxPromptLength,
-        `Prompt must not exceed ${LIMITS.maxPromptLength} characters`
-      )
-      .describe(
-        "Editing instruction describing what changes to make to the image(s). Examples: 'Make it look like a watercolor painting', 'Remove the background', 'Apply the style of the second image to the first'."
-      ),
+    prompt: promptSchema(
+      "State what to change and what to preserve. Refer to inputs by order and quote any text that must appear exactly. " +
+      "OpenAI edit uploads count each line break as two characters."
+    ),
 
     image_paths: z
       .array(z.string())
@@ -49,33 +42,13 @@ export const EditImageInputSchema = z
           `50 MB each, jpeg/png/webp only. All references combined must fit ${LIMITS.maxTotalInputImageBytes / (1024 * 1024)} MiB. ` +
           "Each is checked for type and size before any API call, and the first bad one fails the whole call. " +
           "Order matters: 'first image'/'second image' in the prompt refer to this order; for style transfer, " +
-          "give the content image first, then the style reference. Each reference costs ~$0.01 on OpenAI and " +
-          "a fraction of a cent on Gemini, so prefer gemini-3.1-flash-image for 4+ references. '~' is expanded."
+          "give the content image first, then the style reference. OpenAI charges for input images on each " +
+          "request. One 1024x1024 reference cost about $0.008 in our test. '~' is expanded."
       ),
 
-    output_path: z
-      .string()
-      .min(1, "Output path is required")
-      .describe(
-        "Where to save the edited image. If HOKUZ_OUTPUT_ROOT is configured, paths must stay within it and relative paths start there. A trailing slash, or a path that is already a directory, " +
-          "means a timestamped file inside it; anything else is the file to write. Missing parent " +
-          "directories are created. When output_format is omitted this path's extension chooses the " +
-          "format, so a .png or .webp path needs an OpenAI model (with a Gemini model use .jpg or a " +
-          "directory); when output_format is set, the extension is replaced to match it. An existing " +
-          "file is never overwritten (-2, -3 is appended, which is also how num_images names its " +
-          "files), so the path returned in the result is authoritative. '~' is expanded."
-      ),
+    output_path: OutputPathSchema,
 
-    model: z
-      .enum(IMAGE_MODELS)
-      .default(DEFAULTS.model)
-      .describe(
-        `Options: ${IMAGE_MODELS.join(", ")}. Gemini models: gemini-3.1-flash-lite-image (cheapest ` +
-          "Gemini, 1K only), gemini-3.1-flash-image (default, 0.5K-4K, extreme ratios), " +
-          "gemini-3-pro-image (highest quality). OpenAI: gpt-image-2.5-flare (fast), " +
-          "gpt-image-2.5-sunburst (editing precision, text). See the tool description for cost and " +
-          `when to use which. Default: ${DEFAULTS.model}`
-      ),
+    model: ModelSchema,
 
     aspect_ratio: z
       .enum(EDIT_ASPECT_RATIOS)
@@ -104,31 +77,14 @@ export const EditImageInputSchema = z
           "with aspect_ratio 'auto'; higher resolution does not guarantee retention of input detail. " +
           "OpenAI models reject it while aspect_ratio is 'auto' (the default), because the provider " +
           "then chooses the size itself; with an explicit aspect_ratio or match_input they accept it and apply 1K " +
-          "when omitted: 1K ~1 megapixel, 2K ~4 megapixels (about twice the cost), with dimensions derived from " +
+          "when omitted: 1K ~1 megapixel, 2K ~4 megapixels, with dimensions derived from " +
           "aspect_ratio and each edge rounded to a multiple of 16."
       ),
 
-    // No .default(): see gotcha 7. With one, the handler could not tell an
-    // explicit format from a filled-in default, and could not fall back to the
-    // output_path's extension.
-    output_format: z
-      .enum(OUTPUT_FORMATS)
-      .optional()
-      .describe(
-        "Output file format. jpeg is produced by every model; png and webp by OpenAI models only. " +
-          "Default: the extension of output_path (.jpg/.jpeg/.png/.webp) when it has one, otherwise " +
-          "jpeg. The saved file's extension always matches the format."
-      ),
+    output_format: OutputFormatSchema,
 
-    quality: z
-      .enum(QUALITIES)
-      .optional()
-      .describe(
-        `OpenAI models only. Options: ${QUALITIES.join(", ")}. Cost per 1K image scales roughly ` +
-          "$0.006 / $0.013 / $0.05 / $0.09 / $0.21 and latency ~10-46 s (flare) or ~16-85 s (sunburst). Use low for throwaway drafts, medium for most " +
-          "work, high for final assets, xhigh/max only when high visibly fails. Gemini models reject this " +
-          `option. Default for OpenAI models: ${DEFAULTS.quality}`
-      ),
+    quality: QualitySchema,
+    complexity: ComplexitySchema,
 
     transparent_background: z
       .boolean()
@@ -157,10 +113,9 @@ export const EditImageInputSchema = z
       )
       .default(DEFAULTS.numImages)
       .describe(
-        `Number of output variations to generate (1-${LIMITS.maxOutputImages}). Each image is a separate provider request, made ` +
-          "one after another: time and cost scale linearly and the call blocks until the last one returns " +
-          "(4 sunburst images at max quality take several minutes). Each image is saved before the next is " +
-          "requested; a failure stops the batch, and images already saved are kept and reported. " +
+        `Number of output variations to generate (1-${LIMITS.maxOutputImages}). Each image uses a separate paid request. ` +
+          "Requests run one at a time. Each image is saved before the next request. A failure stops the batch " +
+          "and the result lists the images already saved. " +
           `Default: ${DEFAULTS.numImages}`
       ),
 

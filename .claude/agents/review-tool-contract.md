@@ -26,13 +26,13 @@ Follow `.claude/agents/REVIEW-PROTOCOL.md` (read it first). Lens-specifics on to
 
 | Surface | Where | Generated or hand-maintained |
 |---|---|---|
-| Zod input schema + `.describe()` | `src/schemas/generate.ts`, `src/schemas/edit.ts` | hand |
+| Zod input schema + `.describe()` | `src/schemas/generate.ts`, `src/schemas/edit.ts`, `src/schemas/shared-input.ts`, `src/schemas/model-options.ts` | hand |
 | Published JSON Schema (enums, `default`, `required`) | derived by the MCP SDK from the Zod schema | generated — but `.default()` decides `required`; dropping it makes the field required unless it is `.optional()` (gotcha 7) |
 | Handler defaults (`params.x ?? DEFAULTS.x`) | `src/tools/generate-image.ts`, `src/tools/edit-image.ts` | hand |
 | `TOOL_DESCRIPTION` template (purpose, the cross-field rules a caller must act on, model guidance with speed/cost, at most two examples — deliberately **not** an Args list; ≤ 2,048 characters because Claude Code truncates there, gotcha 8, so a rule about one field belongs in its `.describe()`) | top of each tool file; the shared `MODEL_GUIDE` paragraph both embed lives in `src/tools/image-tool.ts` and interpolates its Gemini prices from `GEMINI_PRICE_PER_IMAGE_USD` | hand |
 | Server `instructions` (shown before a tool schema is loaded; same 2,048 cap) | `src/server.ts` | hand |
 | Output Zod schema vs what the handler actually returns | `src/schemas/output.ts` vs the `output` objects in `src/tools/image-tool.ts` | hand, both sides |
-| `DEFAULTS`, `LIMITS`, `IMAGE_MODEL_CAPABILITIES`, `GEMINI_PRICE_PER_IMAGE_USD`, `GEMINI_OUTPUT_SIZE_1K` (measured) | `src/constants.ts` | hand |
+| `DEFAULTS`, `LIMITS`, `PROMPT_LIMITS`, `IMAGE_MODEL_CAPABILITIES`, `GEMINI_PRICE_PER_IMAGE_USD`, `GEMINI_OUTPUT_SIZE_1K` (measured) | `src/constants.ts` | hand |
 | Expected output sizes in both `aspect_ratio` describes and `settings.expected_size` | `expectedSize` (`src/providers/{gemini,openai}.ts` via `providers/index.ts`), rendered by `src/schemas/output-sizes.ts`; README "Output sizes" table | generated, except the README table (hand) |
 | README parameter tables, model table, cost table | `README.md` | hand |
 | `CLAUDE.md` gotchas and constants reference | `CLAUDE.md` | hand |

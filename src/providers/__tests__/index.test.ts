@@ -34,7 +34,7 @@ const geminiConfig: GenerationConfig = {
 };
 
 const openaiConfig: GenerationConfig = {
-  model: "gpt-image-2.5-flare",
+  model: "gpt-image-2.6-flare",
   aspectRatio: "1:1",
   resolution: "1K",
   outputFormat: "jpeg",
@@ -76,6 +76,37 @@ describe("dispatch", () => {
 });
 
 describe("validation before dispatch", () => {
+  it("counts multipart line breaks once as CRLF, without rewriting the prompt or counting JSON as multipart", async () => {
+    const prefix = "x".repeat(31_998);
+    const input = [{ data: "YQ==", mimeType: "image/png" }];
+    const prompt = prefix + "\nx";
+    await expect(editImage(prompt, input, openaiConfig)).rejects.toMatchObject({
+      issue: { message: expect.stringContaining("32,001 characters after counting each edit line break as two characters") },
+    });
+    expect(openaiEdit).not.toHaveBeenCalled();
+    for (const ending of ["\n", "\r", "\r\n"]) {
+      await editImage(prefix + ending, input, openaiConfig);
+      expect(openaiEdit).toHaveBeenLastCalledWith(prefix + ending, input, openaiConfig, undefined);
+    }
+    await generateImage(prompt, openaiConfig);
+    expect(openaiGenerate).toHaveBeenCalledWith(prompt, openaiConfig, undefined);
+    await editImage("x".repeat(49_998) + "\nx", input, geminiConfig);
+    expect(geminiEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces the prompt limit even when callers bypass the tools", async () => {
+    const prompt = "a".repeat(32_000);
+    const invalid = { issue: { code: ErrorType.INVALID_MODEL_OPTION, message: expect.stringContaining("32,001") } };
+    await expect(generateImage(prompt + "b", openaiConfig)).rejects.toMatchObject(invalid);
+    await expect(editImage(prompt + "b", [], openaiConfig)).rejects.toMatchObject(invalid);
+    expect(openaiGenerate).not.toHaveBeenCalled();
+    expect(openaiEdit).not.toHaveBeenCalled();
+    await generateImage(prompt, openaiConfig);
+    await editImage(prompt, [], openaiConfig);
+    expect(openaiGenerate).toHaveBeenCalledTimes(1);
+    expect(openaiEdit).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects an unsupported resolution without calling any provider", async () => {
     await expect(
       generateImage("p", { ...geminiConfig, model: "gemini-3.1-flash-lite-image", resolution: "2K" })

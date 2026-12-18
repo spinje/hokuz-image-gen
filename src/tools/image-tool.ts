@@ -45,17 +45,17 @@ function usd(model: ImageModel, resolution: Resolution): string {
 
 /**
  * The model guidance both TOOL_DESCRIPTIONs embed verbatim: which model to pick.
- * The Gemini figures come from the price table the server bills its estimates
- * against; the OpenAI ones are hand-maintained benchmark estimates with nothing
- * to derive them from. Both descriptions have a character budget (CLAUDE.md
+ * The Gemini figures come from the price table. The quality field carries
+ * the OpenAI estimates. Both descriptions have a character budget (CLAUDE.md
  * gotcha 8): a rule about one field belongs in its describe string, not here.
  */
-export const MODEL_GUIDE = `Models (~time, ~cost per 1K image):
+export const MODEL_GUIDE = `Models (Gemini estimates per 1K image)
 - gemini-3.1-flash-lite-image (Nano Banana 2 Lite): ~5s, ${usd("gemini-3.1-flash-lite-image", "1K")}; 1K only. Cheapest Gemini; drafts and batches.
 - gemini-3.1-flash-image (Nano Banana 2, DEFAULT): ~11s, ${usd("gemini-3.1-flash-image", "1K")} (0.5K ${usd("gemini-3.1-flash-image", "0.5K")}, 2K ${usd("gemini-3.1-flash-image", "2K")}, 4K ${usd("gemini-3.1-flash-image", "4K")}); the only model with 1:4, 4:1, 1:8, 8:1. Best everyday choice.
 - gemini-3-pro-image (Nano Banana Pro): ~17s, ${usd("gemini-3-pro-image", "1K")} (1K/2K; 4K ${usd("gemini-3-pro-image", "4K")}). Photorealism, hero shots, factual content.
-- gpt-image-2.5-flare (OpenAI): follows quality: low $0.006/10s, medium $0.013/14s, high $0.05/18s, xhigh $0.09/27s, max $0.21/46s; at low, the cheapest image overall. Single subjects and short text.
-- gpt-image-2.5-sunburst (OpenAI): same prices, 1.5-2x slower. Multi-element text layouts, branding, precise edits.
+- gpt-image-2.6-flare for fast generation and edits.
+- gpt-image-2.6-sunburst for detailed layouts and precise edits.
+- OpenAI quality levels are low, medium (default), high, xhigh and max. See quality for cost estimates. Use complexity to control planning.
 Gemini outputs jpeg only; OpenAI outputs jpeg, png or webp, including transparent backgrounds.`;
 
 /** Annotations shared by both tools (same file-writing, never-overwriting behaviour). */
@@ -131,6 +131,7 @@ function settingsOutput(
     ...(size !== undefined && { expected_size: size }),
     output_format: sent.outputFormat,
     ...(sent.quality !== undefined && { quality: sent.quality }),
+    ...(sent.complexity !== undefined && { complexity: sent.complexity }),
     ...(sent.temperature !== undefined && { temperature: sent.temperature }),
     ...(sent.transparentBackground !== undefined && { transparent_background: sent.transparentBackground }),
   };
@@ -309,6 +310,7 @@ function settingsLine(settings: NonNullable<ImageToolOutput["settings"]>, sizesL
     settings.expected_size !== undefined ? `expected_size ${settings.expected_size}` : undefined,
     settings.output_format,
     settings.quality !== undefined ? `quality ${settings.quality}` : undefined,
+    settings.complexity !== undefined ? `complexity ${settings.complexity}` : undefined,
     settings.temperature !== undefined ? `temperature ${settings.temperature}` : undefined,
     settings.transparent_background !== undefined ? `transparent_background ${settings.transparent_background}` : undefined,
   ].filter((part) => part !== undefined).join(", ");

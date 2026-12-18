@@ -1,7 +1,8 @@
 # hokuz-image-gen
 
-An MCP (Model Context Protocol) server for generating and editing images using Google's Gemini image models via the [Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) and OpenAI's GPT Image 2.5 models via the [Images API](https://developers.openai.com/api/docs/guides/images-vision). Both tools accept an optional `model` parameter; the default is `gemini-3.1-flash-image` (Nano Banana 2).
+An MCP (Model Context Protocol) server for generating and editing images using Google's Gemini image models via the [Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) and OpenAI's GPT Image 2.6 models via the [Images API](https://developers.openai.com/api/docs/guides/image-generation). Both tools accept an optional `model` parameter; the default is `gemini-3.1-flash-image` (Nano Banana 2).
 
+- [Upgrading to 3.0](#upgrading-to-30)
 - [Features](#features)
 - [Models](#models)
 - [Performance & cost](#performance--cost)
@@ -10,9 +11,26 @@ An MCP (Model Context Protocol) server for generating and editing images using G
 - [Tools](#tools) — [`hokuz_generate_image`](#hokuz_generate_image) · [`hokuz_edit_image`](#hokuz_edit_image)
 - [Troubleshooting](#troubleshooting)
 
+## Upgrading to 3.0
+
+**Breaking change for OpenAI callers.** Update saved requests and client configuration before switching servers.
+
+| Previous model | Replacement |
+|---|---|
+| `gpt-image-2.5-flare` | `gpt-image-2.6-flare` |
+| `gpt-image-2.5-sunburst` | `gpt-image-2.6-sunburst` |
+
+Run `npm ci` and `npm run build` from the updated checkout. Restart the server and refresh the MCP tool list. Both tools reject the previous IDs during input validation, before reading images or sending a paid request. Gemini model IDs and the default model are unchanged.
+
+Budget for more output tokens at low and medium quality. For a 1024×1024 image at medium quality, estimated output cost rose from about $0.013 to $0.043. See [performance and cost](#performance--cost). If you need to roll back, restore the 2.3.1 checkout and lockfile, reinstall and rebuild, then switch clients back to the previous IDs and remove `complexity`.
+
+Two preflight checks protect paid requests. OpenAI prompts are limited to 32,000 characters for both [generation](https://developers.openai.com/api/reference/resources/images/methods/generate) and [editing](https://developers.openai.com/api/reference/resources/images/methods/edit). The local Gemini ceiling remains 50,000. Hokuz counts Unicode code points and never truncates the text. OpenAI edit uploads encode each line break as two characters (CRLF). A 32,000-character edit with one LF becomes 32,001 on upload, so shorten it by one character. Text-only generation preserves the original line breaks.
+
+Hokuz saves still images. A filename ending in `.svg` or `.gif` without an explicit `output_format` now fails before any provider request. If the goal is a vector file or animation, use a tool that can export it. If a raster image is acceptable, choose a supported filename such as `poster.jpg`. Explicit `output_format: "png"` on OpenAI still replaces the filename extension, so `poster.svg` becomes `poster.png`. Directories named `assets.gif` and paths ending in a slash retain directory behavior. GIF input on Gemini remains supported.
+
 ## Features
 
-- **Two providers, one tool set**: Google's Nano Banana (Gemini) models and OpenAI's GPT Image 2.5 models, selected with `model` (see the [model table](#models) below)
+- **Two providers, one tool set**: Google's Nano Banana (Gemini) models and OpenAI's GPT Image 2.6 models, selected with `model` (see the [model table](#models) below)
 - **Text-to-Image Generation**: Create images from detailed text prompts
 - **Image Editing**: Modify existing images with natural language instructions
 - **Style Transfer**: Apply artistic styles from reference images
@@ -29,12 +47,14 @@ Select a model with the optional `model` parameter on either tool. The default i
 | Model ID | Provider | Name | Best for | Resolutions | Extreme aspect ratios | Speed¹ | Cost²/image |
 |----------|----------|------|----------|-------------|-----------------------|--------|-------------|
 | `gemini-3.1-flash-image` (default) | Google | Nano Banana 2 | Balanced generalist | `0.5K`, `1K`, `2K`, `4K` | Yes (`1:4`, `4:1`, `1:8`, `8:1`) | ~11 s | ~$0.07 (1K) |
-| `gemini-3.1-flash-lite-image` | Google | Nano Banana 2 Lite | Cheapest / fastest | `1K` only | No | ~5 s | ~$0.034 |
+| `gemini-3.1-flash-lite-image` | Google | Nano Banana 2 Lite | Fast drafts, lowest Gemini cost | `1K` only | No | ~5 s | ~$0.034 |
 | `gemini-3-pro-image` | Google | Nano Banana Pro | Highest quality | `1K`, `2K`, `4K` | No | ~17 s | ~$0.13 (1K) |
-| `gpt-image-2.5-flare` | OpenAI | GPT Image 2.5 Flare | Text rendering, prompt adherence | `1K`, `2K` | No | ~14 s (medium) | set by `quality` |
-| `gpt-image-2.5-sunburst` | OpenAI | GPT Image 2.5 Sunburst | Text-heavy posters, branding, faithful edits | `1K`, `2K` | No | ~18 s (medium) | set by `quality` |
+| `gpt-image-2.6-flare` | OpenAI | GPT Image 2.6 Flare | Fast iteration and edits | `1K`, `2K` | No | ~7 s (median) | set by `quality` |
+| `gpt-image-2.6-sunburst` | OpenAI | GPT Image 2.6 Sunburst | Detailed layouts and precise edits | `1K`, `2K` | No | ~17 s (median) | set by `quality` |
 
-OpenAI models take `quality` and `transparent_background` instead of `temperature`, and their requested pixel size is derived from `aspect_ratio` + `resolution` (`1K` ≈ 1 megapixel, `2K` ≈ 4), with each edge rounded to a multiple of 16. Aspect ratios are targets: OpenAI rounding and Gemini output can produce different file ratios; see [Output sizes](#output-sizes). Gemini models take `temperature` and reject the OpenAI-only options; the reverse also holds. Input images: Gemini takes up to 14 at 7 MB each (jpeg/png/webp/gif/heic/heif), OpenAI up to 16 at 50 MB each (jpeg/png/webp only).
+OpenAI models accept `quality`, `complexity` and `transparent_background`. **Quality** sets rendering detail (default `medium`). **[Complexity](https://developers.openai.com/api/docs/guides/image-generation#set-image-complexity)** sets planning effort independently (default `high`). Try `low` for a quick, focused edit. Higher planning effort can help with dense layouts or preserving details.
+
+OpenAI pixel size is derived from `aspect_ratio` + `resolution` (`1K` ≈ 1 megapixel, `2K` ≈ 4), with each edge rounded to a multiple of 16. Aspect ratios are targets: OpenAI rounding and Gemini output can produce different file ratios; see [Output sizes](#output-sizes). Gemini models accept `temperature` and reject `quality`, `complexity` and transparent output. OpenAI models reject `temperature`. Input images: Gemini takes up to 14 at 7 MB each (jpeg/png/webp/gif/heic/heif), OpenAI up to 16 at 50 MB each (jpeg/png/webp only).
 
 ## Output sizes
 
@@ -65,9 +85,9 @@ Neither provider's grid matches every ratio exactly (1:8 at 1K is 352x2928, abou
 
 ## Performance & cost
 
-**Speed** (¹): approximate wall-clock time for a single **1K** image measured through this server. Latency scales with resolution (4K is noticeably slower) and varies with prompt and API load. `num_images > 1` runs that many **separate** requests, so time and cost scale linearly (e.g. `num_images: 4` ≈ 4× a single image).
+**Speed¹** measures wall-clock time per image. Gemini figures come from 1K requests through this server. OpenAI figures are medians from 11 matched 1024×1024 jobs per model on 18 December 2026, using the Images API directly. These included generation and editing at default complexity, with up to four concurrent calls across models. Prompt, resolution and provider load affect timing. Hokuz sends one request per image in sequence.
 
-**Cost** (²): approximate per-image prices (Standard tier) at time of writing — **verify current rates on the [Google pricing page](https://ai.google.dev/gemini-api/docs/pricing)**, they change often. Higher resolutions cost more. A cell marked _n/a_ means that model does **not support** that resolution, so the request is rejected before any API call (there is no such combination to price):
+**Gemini cost²** uses the [standard per-image prices](https://ai.google.dev/gemini-api/docs/pricing) for the requested resolution. Unsupported combinations fail locally.
 
 | Resolution | Nano Banana 2 Lite | Nano Banana 2 (Flash) | Nano Banana Pro |
 |------------|--------------------|-----------------------|-----------------|
@@ -78,17 +98,17 @@ Neither provider's grid matches every ratio exactly (1:8 at 1K is 352x2928, abou
 
 These are the prices the server estimates a Gemini result's cost with (`GEMINI_PRICE_PER_IMAGE_USD` in `src/constants.ts`), charged per image for the requested resolution.
 
-**GPT Image 2.5 cost by quality** (1K, estimated; Flare and Sunburst bill identically):
+**GPT Image 2.6 estimated output cost** for one 1024×1024 image on Flare or Sunburst, excluding inputs. The [OpenAI calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs) also covers other dimensions. Shape and size both affect the estimate.
 
-| `quality` | Cost²/image | Flare speed¹ | Sunburst speed¹ |
-|-----------|-------------|--------------|-----------------|
-| `low`     | ~$0.006     | ~10 s        | ~16 s           |
-| `medium`  | ~$0.013     | ~14 s        | ~18 s           |
-| `high`    | ~$0.05      | ~18 s        | ~30 s           |
-| `xhigh`   | ~$0.09      | ~27 s        | ~47 s           |
-| `max`     | ~$0.21      | ~46 s        | ~85 s           |
+| `quality` | Output cost |
+|---|---:|
+| `low` | ~$0.025 |
+| `medium` (default) | ~$0.043 |
+| `high` | ~$0.053 |
+| `xhigh` | ~$0.094 |
+| `max` | ~$0.211 |
 
-`2K` roughly doubles the output-token cost of the same quality. Reference images on an edit cost about $0.01 each (~1000 input tokens per 1K image), versus a fraction of a cent on Gemini — for compositions with 4+ reference images prefer `gemini-3.1-flash-image`. OpenAI prices are token-based ($5 / $8 / $30 per million text-input / image-input / image-output tokens, **verify on the [OpenAI pricing page](https://developers.openai.com/api/docs/pricing)**). Results report an estimated cost: from the measured token counts on OpenAI models, from Google's per-image price for the requested resolution on Gemini models (input and text tokens, a fraction of a cent, are not included).
+The server estimates cost from reported usage at [standard OpenAI rates](https://developers.openai.com/api/docs/pricing) of $5 per million text input tokens, $8 per million image input tokens and $30 per million image output tokens. Our 1024×1024 edit reference added about $0.008 per request. Complexity has no separate fee. Gemini estimates exclude inputs and text.
 
 **Rule of thumb:** default to **Flash** for everyday work; drop to **Lite** for drafts, thumbnails, and high-volume batches where speed and cost matter most; reach for **Pro** for hero shots, photorealism, and cinematic lighting where the extra time and cost are justified. Reach for **Flare** or **Sunburst** when the image carries text or must match a precise composition, and raise `quality` only as far as the result needs.
 
@@ -190,13 +210,14 @@ Generate images from text prompts.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `prompt` | string | Yes | - | Text description of the image to generate |
-| `output_path` | string | Yes | - | File path to save the image (directory or full path). Its extension selects `output_format` when that is omitted, and the saved file's extension always matches the format. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
-| `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst` |
+| `prompt` | string | Yes | - | Describe the image and quote required lettering. Up to 32,000 characters on OpenAI or 50,000 on Gemini |
+| `output_path` | string | Yes | - | File path to save the image (directory or full path). When `output_format` is omitted, .svg and .gif filenames are rejected. Use a trailing slash for a new directory. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
+| `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
 | `aspect_ratio` | string | No | `"1:1"` | Target ratio; the delivered pixel size can differ from it by a few percent (the description lists the expected size per ratio; see [Output sizes](#output-sizes)). `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9`; plus `1:4`, `4:1`, `1:8`, `8:1` (flash only). OpenAI models accept the ten base ratios. Rejected if unsupported by the chosen model |
 | `resolution` | string | No | `"1K"` | `0.5K`, `1K`, `2K`, `4K`. Rejected if unsupported by the chosen model (Lite is `1K` only; Pro is `1K`/`2K`/`4K`; OpenAI models are `1K`/`2K`, where `1K` ≈ 1 megapixel and `2K` ≈ 4, derived from `aspect_ratio` with each edge rounded to a multiple of 16) |
-| `output_format` | string | No | the `output_path` extension, else `jpeg` | `jpeg` (all models), `png` or `webp` (OpenAI models only). When omitted, a `.jpg`/`.jpeg`/`.png`/`.webp` extension on `output_path` selects the format; the saved file's extension always matches the format |
+| `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
 | `quality` | string | No | `"medium"` (OpenAI models) | **OpenAI models only.** `low`, `medium`, `high`, `xhigh`, `max` — see the [cost table](#performance--cost). Rejected on Gemini models |
+| `complexity` | string | No | `"high"` (OpenAI models) | Planning effort. Choose `low`, `medium` or `high` independently of `quality`. Rejected on Gemini models |
 | `transparent_background` | boolean | No | - | `true` requires an OpenAI model and `png` or `webp`; `false` is accepted by every model |
 | `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; requires MCP image display support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
 | `num_images` | number | No | `1` | Number of images (1-4). Each is a separate request, made one after another, so time and cost scale linearly; each is saved before the next is requested, and a failure stops the batch |
@@ -219,11 +240,11 @@ aspect_ratio: 3:4
 - `partial`: some images were saved; keep them and read `issue` before requesting only the shortfall.
 - `failed`: no image was saved. This does **not** mean generation never happened or that no charge was incurred.
 
-`issue` explains what prevented completion and what to do next. The text response includes the same saved paths and recovery advice. Each provider response is saved before requesting another image; a save failure stops further generation. Unsaved images cannot be retrieved later through this tool. Generation requests are never automatically retried, and an interrupted request may have completed at the provider. SDK argument-validation errors remain standard MCP errors identifying the invalid fields.
+`issue` explains what prevented completion and what to do next. The text response includes the same saved paths and recovery advice. Each provider response is saved before requesting another image; a save failure stops further generation. Unsaved images cannot be retrieved later through this tool. Generation requests are never automatically retried, and an interrupted request may have completed at the provider. Schema errors, including retired model IDs and prompts above the shared 50,000-character ceiling, return `isError: true` with validation text. Read the text when there is no structured issue.
 
 `images[].path` is authoritative. `width`/`height` describe the saved image when available and can differ from the requested aspect ratio by a few percent (1:8 at 1K gives 352x2928, about 1:8.32); preview dimensions are separate. `aspect_error_pct` (added in 2.2.0) is that difference: (delivered width/height ÷ requested ratio − 1) × 100, signed and rounded to 2 decimals, so 352x2928 for 1:8 is `-3.83` (narrower than requested). It is present only when an explicit ratio (or an edit's `match_input`, measured against the ratio chosen) was requested and the image's size is known. A preview failure leaves the original usable and adds `preview_warning`.
 
-`settings` (added in 2.1.0) reports the settings the call's requests were built with; cite it rather than the call's arguments: `{ model, aspect_ratio, matched_input_size?, match_error_pct?, resolution?, expected_size?, output_format, quality?, temperature?, transparent_background? }`. `expected_size` (added in 2.2.0) is the `WxH` from [Output sizes](#output-sizes), absent when no size is known in advance (`auto`, or Gemini 0.5K/4K, where no measured size is published). Provider defaults are filled in, so an omitted `quality` on an OpenAI model is reported as `medium` and an omitted `temperature` on a Gemini model as `1`. `quality` and `transparent_background` appear only for OpenAI models, `temperature` only for Gemini models. `aspect_ratio` is the requested target (`auto` for an edit that left it to the model; for an edit with `match_input`, the ratio chosen, with the first input's displayed size as `matched_input_size` and the input's ratio error against the chosen ratio as `match_error_pct` (same formula and sign as `aspect_error_pct`), both added in 2.3.0; the text reads `aspect_ratio 4:3 (matched to input 1200x896; target; …)`, or beyond ±0.5% `aspect_ratio 9:16 (nearest supported to input 256x2048, -77.78% vs 9:16; target; …)`); `resolution` is absent only when an OpenAI edit with `auto` let the provider choose the size. `settings` is present whenever generation started, including partial and failed results (even when no request completed), and absent when a call was rejected before that. The text response carries the same facts on one line, for example `Settings: gpt-image-2.5-flare, aspect_ratio 16:9 (target; delivered pixel size per image above), 1K, expected_size 1360x768, png, quality medium, transparent_background true`. Each saved image's own text line gives its delivered size, followed by its `aspect_error_pct` when that is beyond ±0.5% and by the expected size when delivery differs from it, for example `~/img/poster.jpg (1264x848; -0.63% vs 3:2; expected 1248x832)`. An image whose size is unknown reads `~/img/poster.jpg (size unknown; inspect the file)`.
+`settings` (added in 2.1.0) reports the settings the call's requests were built with; cite it rather than the call's arguments: `{ model, aspect_ratio, matched_input_size?, match_error_pct?, resolution?, expected_size?, output_format, quality?, complexity?, temperature?, transparent_background? }`. `expected_size` (added in 2.2.0) is the `WxH` from [Output sizes](#output-sizes), absent when no size is known in advance (`auto`, or Gemini 0.5K/4K, where no measured size is published). Provider defaults are filled in, so OpenAI reports `quality` as `medium` and `complexity` as `high` when omitted. These fields and `transparent_background` appear only for OpenAI. Gemini reports `temperature`, defaulting to `1`. `aspect_ratio` is the requested target (`auto` for an edit that left it to the model; for an edit with `match_input`, the ratio chosen, with the first input's displayed size as `matched_input_size` and the input's ratio error against the chosen ratio as `match_error_pct` (same formula and sign as `aspect_error_pct`), both added in 2.3.0; the text reads `aspect_ratio 4:3 (matched to input 1200x896; target; …)`, or beyond ±0.5% `aspect_ratio 9:16 (nearest supported to input 256x2048, -77.78% vs 9:16; target; …)`); `resolution` is absent only when an OpenAI edit with `auto` let the provider choose the size. `settings` is present whenever generation started, including partial and failed results (even when no request completed), and absent when a call was rejected before that. The text response carries the same facts on one line, for example `Settings: gpt-image-2.6-flare, aspect_ratio 16:9 (target; delivered pixel size per image above), 1K, expected_size 1360x768, png, quality medium, complexity high, transparent_background true`. Each saved image's own text line gives its delivered size, followed by its `aspect_error_pct` when that is beyond ±0.5% and by the expected size when delivery differs from it, for example `~/img/poster.jpg (1264x848; -0.63% vs 3:2; expected 1248x832)`. An image whose size is unknown reads `~/img/poster.jpg (size unknown; inspect the file)`.
 
 `usage` contains optional `input_tokens`/`output_tokens`, `estimated_cost_usd`, `cost_basis`, `requests_completed`, and `requests_reported`. Estimates cover only reported responses, including responses without usable images or whose images could not be saved. Unreported charges may apply, including for failed or interrupted requests. `cost_basis` is `tokens` for OpenAI or `per_image` for Gemini. Missing token counts are omitted, not zero. `requests_reported` below `requests_completed` means the estimate covers only some completed requests.
 
@@ -237,14 +258,15 @@ Edit existing images using text instructions. Generative edits on either provide
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `prompt` | string | Yes | - | Editing instruction |
-| `image_paths` | string[] | Yes | - | Array of local image paths or public HTTP(S) URLs (pass a URL directly; no need to download it first), in prompt order ("first image" / "second image"). Gemini models: up to 14 images, 7 MB each, jpeg/png/webp/gif/heic/heif. OpenAI models: up to 16 images, 50 MB each, jpeg/png/webp only. Combined inputs must fit 128 MiB. Count, type and size are checked before any provider call. Each reference costs ~$0.01 on OpenAI and a fraction of a cent on Gemini, so prefer `gemini-3.1-flash-image` for 4+ references |
-| `output_path` | string | Yes | - | File path to save result (directory or full path). Its extension selects `output_format` when that is omitted, and the saved file's extension always matches the format. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
-| `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst` |
+| `prompt` | string | Yes | - | Describe what should change and what must stay the same. OpenAI allows 32,000 characters including two per line break. The Gemini ceiling is 50,000 |
+| `image_paths` | string[] | Yes | - | Array of local image paths or public HTTP(S) URLs (pass a URL directly; no need to download it first), in prompt order ("first image" / "second image"). Gemini models: up to 14 images, 7 MB each, jpeg/png/webp/gif/heic/heif. OpenAI models: up to 16 images, 50 MB each, jpeg/png/webp only. Combined inputs must fit 128 MiB. Count, type and size are checked before any provider call. OpenAI charges for input images on each request |
+| `output_path` | string | Yes | - | File path to save result (directory or full path). When `output_format` is omitted, .svg and .gif filenames are rejected. Use a trailing slash for a new directory. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
+| `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
 | `aspect_ratio` | string | No | `"auto"` | `auto`, `match_input` or any generate target ratio (expected sizes as in [Output sizes](#output-sizes); none for `auto`). Gemini `auto` omits the ratio and still applies `resolution`; OpenAI `auto` lets the provider choose the size and rejects explicit `resolution`. Auto does not guarantee original framing. `match_input` (added in 2.3.0) reads the first image's displayed size from its header (JPEG with EXIF orientation applied, PNG, WebP or GIF; not HEIC/HEIF, which is rejected before any provider call) and uses the ratio the chosen model supports nearest to it, exactly as if that ratio had been passed. It matches shape only: `resolution` still sets the pixel size, and OpenAI accepts `resolution` with it. For extreme shapes the nearest supported ratio can be far off (only `gemini-3.1-flash-image` has `1:4`–`8:1`); `settings.match_error_pct` gives the difference. Rejected if unsupported by the chosen model |
 | `resolution` | string | No | `1K` (Gemini, or OpenAI with an explicit ratio or `match_input`) | `0.5K`, `1K`, `2K`, `4K`. Rejected if unsupported by the chosen model (Lite is `1K` only; Pro is `1K`/`2K`/`4K`; OpenAI models are `1K`/`2K`, where `1K` ≈ 1 megapixel and `2K` ≈ 4, derived from `aspect_ratio` with each edge rounded to a multiple of 16). No schema default here: on an OpenAI model it needs an explicit `aspect_ratio` or `match_input`, and `auto` plus a resolution is rejected |
-| `output_format` | string | No | the `output_path` extension, else `jpeg` | `jpeg` (all models), `png` or `webp` (OpenAI models only). When omitted, a `.jpg`/`.jpeg`/`.png`/`.webp` extension on `output_path` selects the format; the saved file's extension always matches the format |
+| `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
 | `quality` | string | No | `"medium"` (OpenAI models) | **OpenAI models only.** `low`, `medium`, `high`, `xhigh`, `max` — see the [cost table](#performance--cost). Rejected on Gemini models |
+| `complexity` | string | No | `"high"` (OpenAI models) | Planning effort. Choose `low`, `medium` or `high` independently of `quality`. Rejected on Gemini models |
 | `transparent_background` | boolean | No | - | `true` requires an OpenAI model and `png` or `webp`; `false` is accepted by every model |
 | `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; requires MCP image display support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
 | `num_images` | number | No | `1` | Number of variations (1-4). Each is a separate request, made one after another, so time and cost scale linearly; each is saved before the next is requested, and a failure stops the batch |
@@ -253,6 +275,14 @@ Edit existing images using text instructions. Generative edits on either provide
 **Examples:**
 
 ```
+prompt: "Change the record label to turquoise. Preserve the sleeve and lettering."
+model: gpt-image-2.6-sunburst
+image_paths: ["~/artwork/record.png"]
+output_path: ~/edited/record.png
+aspect_ratio: match_input
+quality: high
+complexity: low
+
 prompt: "Remove the background and replace with pure white"
 image_paths: ["~/photos/portrait.jpg"]
 output_path: ~/edited/portrait-nobg.jpg
@@ -318,7 +348,7 @@ npm run lint         # ESLint (zero warnings allowed)
 npm test             # Vitest (no network; includes native image tests)
 npm run check        # typecheck + lint + test — the gate CI runs on every pull request
 
-npm run build && npm run smoke   # paid live check against both providers (~10 cents)
+npm run build && npm run smoke   # paid check with configured providers (~$0.20 for both, requires sharp)
 ```
 
 For the source layout and contributor guidance, see [CLAUDE.md](CLAUDE.md#project-structure).
@@ -328,7 +358,7 @@ For the source layout and contributor guidance, see [CLAUDE.md](CLAUDE.md#projec
 For partial or failed delivery, read `issue.message` and `issue.next_step`. Keep the files listed in `images`; another request creates new images and can incur additional charges.
 
 - **Credentials or access:** the server operator must configure the selected provider's key and account access. Do not pass API keys in tool arguments.
-- **Unsupported arguments:** use the accepted values named in the issue and the [Models](#models) table. Capability mismatches are rejected before generation.
+- **Unsupported arguments** return `INVALID_MODEL_OPTION` when validation reaches the handler. Read `issue.message` and `issue.next_step` together. If the prompt is too long, remove repetition while keeping required wording and constraints. For an unsupported file type, confirm an acceptable deliverable before changing the extension. Never repeat the original request unchanged.
 - **No usable image:** inspect any returned model response. An empty image response alone does not establish a moderation block.
 - **Input download or file failure:** correct the indicated path, permissions, format or size. A URL must serve a public image with an appropriate content-type; downloading it and passing a local image file is another option.
 - **Unknown completion:** an interrupted request may have completed at the provider. There is no automatic retry or later retrieval through this tool.

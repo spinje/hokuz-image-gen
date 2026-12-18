@@ -19,11 +19,11 @@ Follow `.claude/agents/REVIEW-PROTOCOL.md` (read it first). Lens-specifics on to
 
 | Input | Where it lands | Current behaviour |
 |---|---|---|
-| `output_path` | `resolveOutputDestination` → `saveBase64Image` | optional output-root confinement with existing ancestors/symlinks resolved; parent directories created; `wx` claims an unused filename without overwriting; collisions bounded to 10,000 attempts |
+| `output_path` | `resolveOutputDestination` → `saveBase64Image` | reject implicit .gif/.svg filenames, preserve explicit output format and directory intent, optional output-root confinement with existing ancestors/symlinks resolved; parent directories created; `wx` claims an unused filename without overwriting; collisions bounded to 10,000 attempts |
 | `image_paths[]` (local) | `loadInputImage` → metadata checks → bounded descriptor reads | extension/type/size checked before reading; opened descriptor must be a regular file; actual bytes checked against per-model and remaining combined limits |
 | `image_paths[]` (URL) | `loadInputImage` → `fetchRemoteImage` | public HTTP(S) destinations only, checked in socket DNS lookup and at each redirect; five-hop limit; one 30-second timeout through body reading; MIME and declared/streamed sizes checked |
 | Provider API keys | provider `getApiKey` → SDK client | required before input loading; never returned; errors expose a controlled issue while `ToolError.cause` stays internal |
-| `prompt` | sent to the API | capped at `LIMITS.maxPromptLength` (50 000 chars) |
+| `prompt` | sent to the API | `PROMPT_LIMITS` counts Unicode code points before loading edit inputs and at dispatch (32,000 OpenAI, 50,000 Gemini). Count each OpenAI edit line break as CRLF |
 | stdout | MCP JSON-RPC channel | `console.log` is a lint error; `console.error` only |
 
 **Boundary:** local reads use the server process's filesystem permissions. `HOKUZ_OUTPUT_ROOT` is an optional application path policy, not an OS sandbox against another process replacing directories concurrently. Review changes for regressions without claiming stronger isolation than the code provides.
