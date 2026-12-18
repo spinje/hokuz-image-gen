@@ -101,7 +101,7 @@ describe("delivery and recovery", () => {
     const output = result.structuredContent as ImageToolOutput;
     expect(output.status).toBe("partial");
     expect(output.issue!.next_step).toContain("another charge");
-    expect(output.issue!.next_step).toContain("num_images to 2");
+    expect(output.issue!.next_step).toMatch(/^Stop and report the partial result.*Only after the user approves another paid attempt, set num_images to 2/);
     expect(firstText(result)).toContain(output.issue!.next_step);
     expect(mocks.generate).toHaveBeenCalledTimes(2);
   });

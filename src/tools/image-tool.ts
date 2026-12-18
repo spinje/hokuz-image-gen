@@ -56,7 +56,8 @@ export const MODEL_GUIDE = `Models (Gemini estimates per 1K image)
 - gpt-image-2.6-flare for fast generation and edits.
 - gpt-image-2.6-sunburst for detailed layouts and precise edits.
 - OpenAI quality levels are low, medium (default), high, xhigh and max. See quality for cost estimates. Use complexity to control planning.
-Gemini outputs jpeg only; OpenAI outputs jpeg, png or webp, including transparent backgrounds.`;
+Gemini outputs jpeg only. OpenAI outputs jpeg, png or webp, including transparent PNG/WebP at 1K or 2K. No transparency with 4K, 0.5K, 1:4, 4:1, 1:8 or 8:1.
+To verify transparency, set transparent_background=true and include_preview=true on the first call.`;
 
 /** Annotations shared by both tools (same file-writing, never-overwriting behaviour). */
 export const IMAGE_TOOL_ANNOTATIONS = {
@@ -146,7 +147,11 @@ const ASPECT_NOTE_THRESHOLD_PCT = 0.5;
  */
 function aspectErrorPct(aspectRatio: AspectRatio, width: number, height: number): number {
   const [w, h] = aspectRatio.split(":").map(Number);
-  return Math.round((width / height / (w / h) - 1) * 10_000) / 100;
+  return ratioChangePct(width / height, w / h);
+}
+
+function ratioChangePct(actual: number, reference: number): number {
+  return Math.round((actual / reference - 1) * 10_000) / 100;
 }
 
 /** "+0.63%", "-3.83%": an aspect error as both text lines print it. */
@@ -197,6 +202,9 @@ export async function runImageTool({
           ...(config.aspectRatio && image.width && image.height && {
             aspect_error_pct: aspectErrorPct(config.aspectRatio, image.width, image.height),
           }),
+          ...(matchedInput && image.width && image.height && {
+            input_aspect_change_pct: ratioChangePct(image.width / image.height, matchedInput.width / matchedInput.height),
+          }),
         });
         if (includePreview) previewInputs.push(image);
         savedFromResponse++;
@@ -242,7 +250,12 @@ export async function runImageTool({
   }
 
   if (issue && outputImages.length) {
-    issue = { ...issue, next_step: `${issue.next_step} Keep the ${outputImages.length} saved image(s). If making another request, set num_images to ${requestedCount - outputImages.length} for only the missing images.` };
+    const missing = requestedCount - outputImages.length;
+    issue = {
+      ...issue,
+      next_step: "Stop and report the partial result. Keep the saved files. " +
+        `${issue.next_step} Only after the user approves another paid attempt, set num_images to ${missing} for the missing images.`,
+    };
   }
   const usage = sumUsage(usages);
   return formatImageResult({
@@ -273,6 +286,9 @@ function formatImageResult(
   const lines = [`${output.status}: ${images.length}${count} image(s) saved.`];
   for (const image of images) lines.push(imageLine(image, output.settings));
   if (output.settings) lines.push(settingsLine(output.settings, images.some((image) => image.width && image.height)));
+  if (output.settings?.transparent_background && images.some(image => !image.preview && !image.preview_warning)) {
+    lines.push("Transparency requested but unverified. Inspect the saved file's alpha channel without repeating the paid request.");
+  }
   if (issue) lines.push(`\n${issue.message}`, `Next step: ${issue.next_step}`);
   if (usage) {
     const counts = [
@@ -297,9 +313,7 @@ function settingsLine(settings: NonNullable<ImageToolOutput["settings"]>, sizesL
   const matchError = settings.match_error_pct;
   const note = [
     matchError === undefined ? undefined
-      : Math.abs(matchError) > ASPECT_NOTE_THRESHOLD_PCT
-        ? `nearest supported to input ${settings.matched_input_size}, ${signedPct(matchError)} vs ${settings.aspect_ratio}`
-        : `matched to input ${settings.matched_input_size}`,
+      : `nearest supported to input ${settings.matched_input_size}, input ${signedPct(matchError)} vs ${settings.aspect_ratio}`,
     "target",
     sizesListed ? "delivered pixel size per image above" : undefined,
   ].filter((part) => part !== undefined).join("; ");
@@ -326,8 +340,13 @@ function imageLine(image: ImageToolOutput["images"][number], settings: ImageTool
   if (!image.width || !image.height) return `${image.path} (size unknown; inspect the file)`;
   const size = `${image.width}x${image.height}`;
   const pct = image.aspect_error_pct;
+  const change = image.input_aspect_change_pct;
+  const input = settings?.matched_input_size;
   return `${image.path} (` + [
     size,
+    change === undefined ? undefined : change === 0
+      ? `0% aspect change vs input ${input} (rounded)`
+      : `aspect ratio ${Math.abs(change)}% ${change < 0 ? "narrower" : "wider"} than input ${input}`,
     pct !== undefined && Math.abs(pct) > ASPECT_NOTE_THRESHOLD_PCT
       ? `${signedPct(pct)} vs ${settings?.aspect_ratio}` : undefined,
     settings?.expected_size !== undefined && settings.expected_size !== size

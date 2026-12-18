@@ -55,6 +55,7 @@ describe("published tool contract", () => {
         "aspect_error_pct",
         "format",
         "height",
+        "input_aspect_change_pct",
         "path",
         "preview",
         "preview_warning",
@@ -141,6 +142,12 @@ describe("published tool contract", () => {
       // so they sit beside the model choice, not only in output_format.
       expect(tool.description).toContain("Gemini outputs jpeg only");
       expect(tool.description).toMatch(/OpenAI outputs jpeg, png or webp, including transparent/);
+      expect(tool.description).toContain("include_preview=true");
+      expect(tool.description).toContain("No transparency with 4K, 0.5K, 1:4, 4:1, 1:8 or 8:1");
+      const fields = tool.inputSchema.properties as Record<string, { description: string }>;
+      expect(fields.transparent_background.description).toContain("include_preview=true");
+      expect(fields.include_preview.description).toContain("preview.alpha.min");
+      expect(fields.include_preview.description).toContain("255");
     }
   });
 
@@ -178,6 +185,9 @@ describe("published tool contract", () => {
     expect(instructions).toContain("do not download");
     expect(instructions).toContain("issue.next_step");
     expect(instructions).toContain("images[].path");
+    expect(instructions).toContain("include_preview=true");
+    expect(instructions).toContain("No model combines transparency with 4K");
+    expect(instructions).toContain("input_aspect_change_pct");
     expect(instructions!.length).toBeLessThanOrEqual(CLAUDE_CODE_TEXT_CAP);
   });
 

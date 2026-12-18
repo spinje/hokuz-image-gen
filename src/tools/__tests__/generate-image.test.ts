@@ -37,6 +37,28 @@ afterEach(async () => {
 });
 
 describe(TOOL, () => {
+  it("explains impossible transparency combinations without recommending another invalid call", async () => {
+    const args = { prompt: "p", output_path: path.join(tmp, "sign.png"), transparent_background: true };
+    for (const options of [
+      { resolution: "4K", aspect_ratio: "1:8" },
+      { model: "gpt-image-2.6-flare", resolution: "4K" },
+      { model: "gpt-image-2.6-sunburst", aspect_ratio: "4:1" },
+    ]) {
+      const result = await harness.callTool(TOOL, { ...args, ...options });
+      expect(result.structuredContent).toMatchObject({ status: "failed", issue: {
+        code: "INVALID_MODEL_OPTION",
+        message: expect.stringContaining("No supported model combines transparent_background=true"),
+        next_step: expect.stringContaining("Confirm which requirement can change"),
+      } });
+      expect(firstText(result)).toContain("1K or 2K");
+    }
+    expect(generateMock).not.toHaveBeenCalled();
+    generateMock.mockResolvedValue(okResponse());
+    const valid = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.6-flare", resolution: "2K", aspect_ratio: "21:9" });
+    expect(generateMock).toHaveBeenCalledTimes(1);
+    expect(firstText(valid)).toContain("Transparency requested but unverified");
+    expect(firstText(valid)).toContain("Inspect the saved file");
+  });
   it.each(["child.jpg", "missing/child.jpg", ""])("rejects a file used as an output directory before generation (%s)", async (suffix) => {
     const parent = path.join(tmp, "notes.txt");
     await fs.writeFile(parent, "keep this");

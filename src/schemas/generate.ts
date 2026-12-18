@@ -10,7 +10,7 @@ import {
   LIMITS,
 } from "../constants.js";
 import { ComplexitySchema, ModelSchema, QualitySchema } from "./model-options.js";
-import { OutputFormatSchema, OutputPathSchema, promptSchema } from "./shared-input.js";
+import { IncludePreviewSchema, OutputFormatSchema, OutputPathSchema, promptSchema, TransparentBackgroundSchema } from "./shared-input.js";
 import { OUTPUT_SIZES_DESCRIPTION } from "./output-sizes.js";
 
 /**
@@ -49,22 +49,8 @@ export const GenerateImageInputSchema = z
     quality: QualitySchema,
     complexity: ComplexitySchema,
 
-    transparent_background: z
-      .boolean()
-      .optional()
-      .describe(
-        "OpenAI models only; requires output_format png or webp (or a .png/.webp output_path). " +
-          "Gemini models reject true; false is accepted on every model. Default: false (opaque)."
-      ),
-
-    include_preview: z.boolean().default(false).describe(
-      "Include a reduced JPEG preview of each saved image in the tool result, for clients that display " +
-      "MCP image content. Images that are not fully opaque are shown on white (left) and navy (right). " +
-      "The saved original is unchanged and remains authoritative; the alpha measurements describe its " +
-      "pixels, not whether a cutout is clean. Adds local processing and payload, never another provider " +
-      "request. If a preview cannot be made, the call still succeeds with images[].preview_warning: " +
-      "inspect the saved file instead of regenerating. Default: false."
-    ),
+    transparent_background: TransparentBackgroundSchema,
+    include_preview: IncludePreviewSchema,
 
     num_images: z
       .number()

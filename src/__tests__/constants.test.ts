@@ -53,7 +53,7 @@ describe("getUnsupportedModelOption", () => {
     expect(
       getUnsupportedModelOption({ model: "gpt-image-2.6-flare", resolution: "2K" })
     ).toEqual(
-      { message: "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) cannot apply resolution '2K' when aspect_ratio is 'auto' because the provider chooses the output size.", next_step: "Set an aspect_ratio to control the size (match_input keeps the first image's shape), or omit resolution." }
+      { message: "Model 'gpt-image-2.6-flare' (GPT Image 2.6 Flare) cannot apply resolution '2K' when aspect_ratio is 'auto' because the provider chooses the output size.", next_step: "To keep resolution, set aspect_ratio to 'match_input' for the nearest supported shape or choose an explicit ratio. To let the model choose the size, omit resolution." }
     );
     // Gemini applies the resolution whatever the ratio, so the same call is fine there.
     expect(

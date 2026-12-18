@@ -173,8 +173,7 @@ describe("settings echo", () => {
   });
 
   describe("edit match_input", () => {
-    it("echoes on Gemini the ratio it sent and the input it matched, within the note threshold", async () => {
-      // 1200x896 is 1.3393: +0.45% from 4:3, inside the 0.5% the text calls a match.
+    it("reports the nearest target without inferring the delivered shape from the expected size", async () => {
       await fs.writeFile(input, pngHeader(1200, 896));
       const result = await harness.callTool("hokuz_edit_image", {
         prompt: "p", image_paths: [input], output_path: tmp, aspect_ratio: "match_input",
@@ -193,8 +192,29 @@ describe("settings echo", () => {
         temperature: DEFAULTS.temperature,
       });
       expect(settingsLineOf(result)).toBe(
-        "Settings: gemini-3.1-flash-image, aspect_ratio 4:3 (matched to input 1200x896; target), 1K, expected_size 1200x896, jpeg, temperature 1"
+        "Settings: gemini-3.1-flash-image, aspect_ratio 4:3 (nearest supported to input 1200x896, input +0.45% vs 4:3; target), 1K, expected_size 1200x896, jpeg, temperature 1"
       );
+      expect((result.structuredContent as ImageToolOutput).images[0]).not.toHaveProperty("input_aspect_change_pct");
+      expect(firstText(result)).toContain("size unknown");
+    });
+
+    it("compares each delivered shape directly to the input even when target error is zero", async () => {
+      await fs.writeFile(input, pngHeader(1200, 896));
+      sdk.edit.mockResolvedValueOnce({ data: [{ b64_json: IMG }], size: "2368x1776" })
+        .mockResolvedValueOnce({ data: [{ b64_json: IMG }], size: "1200x896" });
+      const result = await harness.callTool("hokuz_edit_image", {
+        prompt: "p", image_paths: [input], output_path: tmp, aspect_ratio: "match_input",
+        model: "gpt-image-2.6-flare", resolution: "2K", num_images: 2,
+      });
+      expect(result.structuredContent).toMatchObject({
+        settings: { aspect_ratio: "4:3", match_error_pct: 0.45 },
+        images: [
+          { aspect_error_pct: 0, input_aspect_change_pct: -0.44 },
+          { aspect_error_pct: 0.45, input_aspect_change_pct: 0 },
+        ],
+      });
+      expect(firstText(result)).toContain("2368x1776; aspect ratio 0.44% narrower than input 1200x896");
+      expect(firstText(result)).toContain("1200x896; 0% aspect change vs input 1200x896 (rounded)");
     });
 
     it("echoes on OpenAI the size it requested and does not call a far-off shape matched", async () => {
@@ -222,9 +242,12 @@ describe("settings echo", () => {
         transparent_background: false,
       });
       // aspect_error_pct is still measured against the ratio sent (1536x2736 is -0.19% from 9:16).
-      expect((result.structuredContent as ImageToolOutput).images[0]).toMatchObject({ width: 1536, height: 2736, aspect_error_pct: -0.19 });
+      expect((result.structuredContent as ImageToolOutput).images[0]).toMatchObject({
+        width: 1536, height: 2736, aspect_error_pct: -0.19, input_aspect_change_pct: 349.12,
+      });
+      expect(firstText(result)).toContain("349.12% wider than input 256x2048");
       expect(settingsLineOf(result)).toBe(
-        "Settings: gpt-image-2.6-sunburst, aspect_ratio 9:16 (nearest supported to input 256x2048, -77.78% vs 9:16; target; delivered pixel size per image above), 2K, expected_size 1536x2736, jpeg, quality medium, complexity low, transparent_background false"
+        "Settings: gpt-image-2.6-sunburst, aspect_ratio 9:16 (nearest supported to input 256x2048, input -77.78% vs 9:16; target; delivered pixel size per image above), 2K, expected_size 1536x2736, jpeg, quality medium, complexity low, transparent_background false"
       );
     });
   });

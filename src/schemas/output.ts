@@ -49,7 +49,10 @@ export const ImageToolOutputSchema = z.object({
         aspect_error_pct: z
           .number()
           .optional()
-          .describe("How far the delivered ratio (width/height) is from the requested aspect_ratio, in percent, signed, 2 decimals: negative is narrower (taller) than requested, positive wider. 1:8 delivered as 352x2928 is -3.83. Present only when an explicit aspect_ratio (or edit match_input) was requested and width/height are known. Resize or crop when an exact ratio matters; do not describe the image as exactly the requested ratio"),
+          .describe("Delivered aspect ratio versus the target in settings.aspect_ratio, signed percent to two decimals. Negative means narrower. Present for a known target and delivered dimensions. For match_input, zero means the target was met to this precision. Use input_aspect_change_pct to compare with the original."),
+        input_aspect_change_pct: z.number().optional().describe(
+          "Only for match_input with known delivered dimensions. Change in width/height ratio from the first displayed input to this saved image, as a percentage rounded to two decimals. Negative is narrower, positive wider. Zero may hide a small rounding difference."
+        ),
       })
     )
     .describe("The images written to disk, in order"),

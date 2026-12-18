@@ -30,14 +30,12 @@ import { displayedPixelSize, type PixelSize } from "../services/image-size.js";
 /**
  * Tool description for LLM discoverability
  */
-const TOOL_DESCRIPTION = `Edit or combine reference images with Gemini (Nano Banana) or OpenAI GPT Image 2.6 and save local still images. Unsupported model options fail before inputs load or any provider request. For SVG or GIF output, use another tool.
+const TOOL_DESCRIPTION = `Edit or combine reference images with Gemini (Nano Banana) or OpenAI GPT Image 2.6. Saves still images locally. For SVG or GIF output, use another tool.
 
-- Edits are generative, not pixel-identical: details beyond the request can change. There is no mask: name the region to change and what must stay, then inspect the result before reporting what changed.
-- "Remove the background" only replaces it; a transparent result needs an OpenAI model, transparent_background=true and png/webp.
-- aspect_ratio is a target: its field lists sizes per ratio; images[].aspect_error_pct is the drift. Resize or crop for an exact ratio.
-- Check status even on success. For partial or failed results, keep images[].path and follow issue.next_step. Never retry automatically.
-- SERVER_BUSY: one image call runs at a time; retry after it finishes. No input loaded, no request sent.
-- A model whose provider key is not configured fails at call time.
+- Edits may change other details. No mask. Name what to change and preserve, then inspect the file before claiming visual success.
+- For OpenAI with resolution, set aspect_ratio="match_input" or an explicit ratio. Compare delivered shape with the first input using images[].input_aspect_change_pct for match_input.
+- Check status, keep saved images[].path and read issue.next_step on partial or failed results. Never retry uncertain work automatically.
+- Unsupported options and missing keys fail before inputs load. SERVER_BUSY means no request was sent. Wait for the active call to finish.
 
 ${MODEL_GUIDE}`;
 

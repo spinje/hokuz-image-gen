@@ -56,6 +56,8 @@ OpenAI models accept `quality`, `complexity` and `transparent_background`. **Qua
 
 OpenAI pixel size is derived from `aspect_ratio` + `resolution` (`1K` ≈ 1 megapixel, `2K` ≈ 4), with each edge rounded to a multiple of 16. Aspect ratios are targets: OpenAI rounding and Gemini output can produce different file ratios; see [Output sizes](#output-sizes). Gemini models accept `temperature` and reject `quality`, `complexity` and transparent output. OpenAI models reject `temperature`. Input images: Gemini takes up to 14 at 7 MB each (jpeg/png/webp/gif/heic/heif), OpenAI up to 16 at 50 MB each (jpeg/png/webp only).
 
+**Transparent deliverables** require OpenAI with PNG or WebP. No supported model combines transparency with 0.5K, 4K, 1:4, 4:1, 1:8 or 8:1. Explain the conflict and confirm which requirement can change before making a paid request. To verify transparency, request `include_preview: true` together with `transparent_background: true` on the first call. [Read the original alpha values](#optional-inline-previews) or inspect the saved file.
+
 ## Output sizes
 
 The pixel size a call is expected to deliver is published before the call (in the `aspect_ratio` field description) and echoed after it (`settings.expected_size`). Both come from one function, `expectedSize` in `src/providers/`:
@@ -108,7 +110,7 @@ These are the prices the server estimates a Gemini result's cost with (`GEMINI_P
 | `xhigh` | ~$0.094 |
 | `max` | ~$0.211 |
 
-The server estimates cost from reported usage at [standard OpenAI rates](https://developers.openai.com/api/docs/pricing) of $5 per million text input tokens, $8 per million image input tokens and $30 per million image output tokens. Our 1024×1024 edit reference added about $0.008 per request. Complexity has no separate fee. Gemini estimates exclude inputs and text.
+The server estimates cost from reported usage at [standard OpenAI rates](https://developers.openai.com/api/docs/pricing) of $5 per million text input tokens, $8 per million image input tokens and $30 per million image output tokens. Our 1024×1024 edit reference added about $0.008 per request. Complexity has no separate fee. Allow room for input costs and variation in output tokens. The estimate cannot enforce a hard budget. Gemini estimates exclude inputs and text.
 
 **Rule of thumb:** default to **Flash** for everyday work; drop to **Lite** for drafts, thumbnails, and high-volume batches where speed and cost matter most; reach for **Pro** for hero shots, photorealism, and cinematic lighting where the extra time and cost are justified. Reach for **Flare** or **Sunburst** when the image carries text or must match a precise composition, and raise `quality` only as far as the result needs.
 
@@ -218,8 +220,8 @@ Generate images from text prompts.
 | `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
 | `quality` | string | No | `"medium"` (OpenAI models) | **OpenAI models only.** `low`, `medium`, `high`, `xhigh`, `max` — see the [cost table](#performance--cost). Rejected on Gemini models |
 | `complexity` | string | No | `"high"` (OpenAI models) | Planning effort. Choose `low`, `medium` or `high` independently of `quality`. Rejected on Gemini models |
-| `transparent_background` | boolean | No | - | `true` requires an OpenAI model and `png` or `webp`; `false` is accepted by every model |
-| `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; requires MCP image display support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
+| `transparent_background` | boolean | No | - | For transparency, choose OpenAI and PNG or WebP. To verify it, also set `include_preview: true` on this call. Default is opaque |
+| `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; only displaying the JPEG requires image support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
 | `num_images` | number | No | `1` | Number of images (1-4). Each is a separate request, made one after another, so time and cost scale linearly; each is saved before the next is requested, and a failure stops the batch |
 | `temperature` | number | No | `1.0` (Gemini models) | **Gemini models only.** Creativity (0.0-2.0). Rejected on OpenAI models |
 
@@ -234,7 +236,7 @@ output_path: ~/images/headshot.jpg
 aspect_ratio: 3:4
 ```
 
-**Returns** (both tools): `{ status, images: [{ path, format, width?, height?, aspect_error_pct?, preview?, preview_warning? }], settings?, issue?: { code, message, next_step }, description?, usage? }`.
+**Returns** (both tools): `{ status, images: [{ path, format, width?, height?, aspect_error_pct?, input_aspect_change_pct?, preview?, preview_warning? }], settings?, issue?: { code, message, next_step }, description?, usage? }`.
 
 - `complete`: every requested image was saved.
 - `partial`: some images were saved; keep them and read `issue` before requesting only the shortfall.
@@ -244,7 +246,19 @@ aspect_ratio: 3:4
 
 `images[].path` is authoritative. `width`/`height` describe the saved image when available and can differ from the requested aspect ratio by a few percent (1:8 at 1K gives 352x2928, about 1:8.32); preview dimensions are separate. `aspect_error_pct` (added in 2.2.0) is that difference: (delivered width/height ÷ requested ratio − 1) × 100, signed and rounded to 2 decimals, so 352x2928 for 1:8 is `-3.83` (narrower than requested). It is present only when an explicit ratio (or an edit's `match_input`, measured against the ratio chosen) was requested and the image's size is known. A preview failure leaves the original usable and adds `preview_warning`.
 
-`settings` (added in 2.1.0) reports the settings the call's requests were built with; cite it rather than the call's arguments: `{ model, aspect_ratio, matched_input_size?, match_error_pct?, resolution?, expected_size?, output_format, quality?, complexity?, temperature?, transparent_background? }`. `expected_size` (added in 2.2.0) is the `WxH` from [Output sizes](#output-sizes), absent when no size is known in advance (`auto`, or Gemini 0.5K/4K, where no measured size is published). Provider defaults are filled in, so OpenAI reports `quality` as `medium` and `complexity` as `high` when omitted. These fields and `transparent_background` appear only for OpenAI. Gemini reports `temperature`, defaulting to `1`. `aspect_ratio` is the requested target (`auto` for an edit that left it to the model; for an edit with `match_input`, the ratio chosen, with the first input's displayed size as `matched_input_size` and the input's ratio error against the chosen ratio as `match_error_pct` (same formula and sign as `aspect_error_pct`), both added in 2.3.0; the text reads `aspect_ratio 4:3 (matched to input 1200x896; target; …)`, or beyond ±0.5% `aspect_ratio 9:16 (nearest supported to input 256x2048, -77.78% vs 9:16; target; …)`); `resolution` is absent only when an OpenAI edit with `auto` let the provider choose the size. `settings` is present whenever generation started, including partial and failed results (even when no request completed), and absent when a call was rejected before that. The text response carries the same facts on one line, for example `Settings: gpt-image-2.6-flare, aspect_ratio 16:9 (target; delivered pixel size per image above), 1K, expected_size 1360x768, png, quality medium, complexity high, transparent_background true`. Each saved image's own text line gives its delivered size, followed by its `aspect_error_pct` when that is beyond ±0.5% and by the expected size when delivery differs from it, for example `~/img/poster.jpg (1264x848; -0.63% vs 3:2; expected 1248x832)`. An image whose size is unknown reads `~/img/poster.jpg (size unknown; inspect the file)`.
+For an edit using `aspect_ratio: "match_input"`, use **`images[].input_aspect_change_pct`** to compare each saved image with the displayed shape of the first input. The tool selects the nearest supported target. Reaching that target exactly can still change the original proportions.
+
+| Comparison | Field | Example for 1200×896 → target 4:3 → 2368×1776 |
+|---|---|---:|
+| Saved image vs first input | `images[].input_aspect_change_pct` | −0.44% (narrower) |
+| Saved image vs target | `images[].aspect_error_pct` | 0% |
+| First input vs target | `settings.match_error_pct` | +0.45% (wider) |
+
+Each percentage uses the width-to-height ratios directly, rounded to two decimals. A rounded zero can hide a tiny difference. The per-image values are absent when delivered dimensions are unknown. This comparison measures shape only. Inspect the image before claiming that framing or content was preserved.
+
+`settings` reports the effective model and options, including defaults, whenever the pipeline starts. OpenAI reports `quality` (default medium), `complexity` (default high) and `transparent_background`. Gemini reports `temperature` (default 1). OpenAI auto edits omit resolution. `expected_size` is absent for auto and unmeasured Gemini sizes. For `match_input`, `matched_input_size` is the first input’s displayed size and `aspect_ratio` is the nearest target.
+
+Each file’s text line shows the delivered size, the direct comparison for `match_input`, target drift beyond ±0.5%, and the expected size when delivery differs. If the size is unknown, inspect the saved file.
 
 `usage` contains optional `input_tokens`/`output_tokens`, `estimated_cost_usd`, `cost_basis`, `requests_completed`, and `requests_reported`. Estimates cover only reported responses, including responses without usable images or whose images could not be saved. Unreported charges may apply, including for failed or interrupted requests. `cost_basis` is `tokens` for OpenAI or `per_image` for Gemini. Missing token counts are omitted, not zero. `requests_reported` below `requests_completed` means the estimate covers only some completed requests.
 
@@ -262,13 +276,13 @@ Edit existing images using text instructions. Generative edits on either provide
 | `image_paths` | string[] | Yes | - | Array of local image paths or public HTTP(S) URLs (pass a URL directly; no need to download it first), in prompt order ("first image" / "second image"). Gemini models: up to 14 images, 7 MB each, jpeg/png/webp/gif/heic/heif. OpenAI models: up to 16 images, 50 MB each, jpeg/png/webp only. Combined inputs must fit 128 MiB. Count, type and size are checked before any provider call. OpenAI charges for input images on each request |
 | `output_path` | string | Yes | - | File path to save result (directory or full path). When `output_format` is omitted, .svg and .gif filenames are rejected. Use a trailing slash for a new directory. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
 | `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
-| `aspect_ratio` | string | No | `"auto"` | `auto`, `match_input` or any generate target ratio (expected sizes as in [Output sizes](#output-sizes); none for `auto`). Gemini `auto` omits the ratio and still applies `resolution`; OpenAI `auto` lets the provider choose the size and rejects explicit `resolution`. Auto does not guarantee original framing. `match_input` (added in 2.3.0) reads the first image's displayed size from its header (JPEG with EXIF orientation applied, PNG, WebP or GIF; not HEIC/HEIF, which is rejected before any provider call) and uses the ratio the chosen model supports nearest to it, exactly as if that ratio had been passed. It matches shape only: `resolution` still sets the pixel size, and OpenAI accepts `resolution` with it. For extreme shapes the nearest supported ratio can be far off (only `gemini-3.1-flash-image` has `1:4`–`8:1`); `settings.match_error_pct` gives the difference. Rejected if unsupported by the chosen model |
+| `aspect_ratio` | string | No | `"auto"` | `auto`, `match_input` or any generate target ratio (expected sizes as in [Output sizes](#output-sizes); none for `auto`). Gemini `auto` omits the ratio and still applies `resolution`; OpenAI `auto` lets the provider choose the size and rejects explicit `resolution`. Auto does not guarantee original framing. `match_input` (added in 2.3.0) reads the first image's displayed size from its header (JPEG with EXIF orientation applied, PNG, WebP or GIF; not HEIC/HEIF, which is rejected before any provider call) and uses the ratio the chosen model supports nearest to it, exactly as if that ratio had been passed. It approximates shape only. Use `images[].input_aspect_change_pct` to check the actual change. OpenAI accepts `resolution` with it. For extreme shapes the nearest supported ratio can be far off (only `gemini-3.1-flash-image` has `1:4`–`8:1`); `settings.match_error_pct` gives the difference. Rejected if unsupported by the chosen model |
 | `resolution` | string | No | `1K` (Gemini, or OpenAI with an explicit ratio or `match_input`) | `0.5K`, `1K`, `2K`, `4K`. Rejected if unsupported by the chosen model (Lite is `1K` only; Pro is `1K`/`2K`/`4K`; OpenAI models are `1K`/`2K`, where `1K` ≈ 1 megapixel and `2K` ≈ 4, derived from `aspect_ratio` with each edge rounded to a multiple of 16). No schema default here: on an OpenAI model it needs an explicit `aspect_ratio` or `match_input`, and `auto` plus a resolution is rejected |
 | `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
 | `quality` | string | No | `"medium"` (OpenAI models) | **OpenAI models only.** `low`, `medium`, `high`, `xhigh`, `max` — see the [cost table](#performance--cost). Rejected on Gemini models |
 | `complexity` | string | No | `"high"` (OpenAI models) | Planning effort. Choose `low`, `medium` or `high` independently of `quality`. Rejected on Gemini models |
-| `transparent_background` | boolean | No | - | `true` requires an OpenAI model and `png` or `webp`; `false` is accepted by every model |
-| `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; requires MCP image display support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
+| `transparent_background` | boolean | No | - | For transparency, choose OpenAI and PNG or WebP. To verify it, also set `include_preview: true` on this call. Default is opaque |
+| `include_preview` | boolean | No | `false` | Include a bounded derived JPEG preview and original-pixel alpha measurements; only displaying the JPEG requires image support. A preview failure adds `preview_warning` without failing the call (see [Optional inline previews](#optional-inline-previews)) |
 | `num_images` | number | No | `1` | Number of variations (1-4). Each is a separate request, made one after another, so time and cost scale linearly; each is saved before the next is requested, and a failure stops the batch |
 | `temperature` | number | No | `1.0` (Gemini models) | **Gemini models only.** Creativity (0.0-2.0). Rejected on OpenAI models |
 
@@ -317,7 +331,7 @@ Public HTTP(S) image URLs remain enabled by default. Every connection and redire
 
 Set `include_preview: true` on either tool to inspect a reduced image in a client that supports MCP image content. The saved file remains the original provider bytes; its returned path, format, dimensions and cost are unchanged. Previews are derived JPEGs, never replacements for transparent originals. Nonopaque images appear twice, on white (left) and navy (right); opaque images appear once. Fine text, exact layouts and edge quality can still require opening the original.
 
-`images[].preview` identifies the image block by its zero-based `content_index` and reports preview dimensions and original 8-bit alpha extrema. `has_channel` alone does not prove transparency: an opaque PNG can have an alpha channel. A minimum below 255 means some nonopaque pixels; 0 means at least one fully transparent pixel. No alpha channel is reported as effective opacity 255–255. These measurements do not establish a clean cutout or preservation of the reference.
+`images[].preview` identifies the image block by its zero-based `content_index` and reports preview dimensions and original 8-bit alpha extrema. `has_channel` alone does not prove transparency: an opaque PNG can have an alpha channel. A minimum below 255 means some nonopaque pixels. A minimum of 0 confirms fully transparent pixels and a maximum above 0 confirms visible pixels. No alpha channel is reported as effective opacity 255–255. These measurements do not establish a clean cutout or preservation of the reference.
 
 The optional native `sharp` dependency is installed by default on supported platforms. An already-built server can still generate/edit images when optional dependencies are omitted. Building, typechecking or testing this TypeScript checkout requires `sharp` installed, so use the normal install for development. When the decoder is unavailable, requested previews carry a per-image `preview_warning`; inspect the already-saved original instead of repeating a paid call. The same nonfatal notice applies to decoding failures or preview limits. A top-level `issue` describes a delivery shortfall independently.
 
@@ -333,7 +347,7 @@ for (const block of result.content) {
 }
 ```
 
-Clients that cannot display MCP images should leave `include_preview` off and inspect the saved path with their own viewer.
+Text-only clients can still read the alpha measurements when `include_preview` is enabled. Otherwise inspect the saved file locally. A request for transparency alone does not verify its delivery.
 
 ## Development
 
@@ -355,7 +369,7 @@ For the source layout and contributor guidance, see [CLAUDE.md](CLAUDE.md#projec
 
 ## Troubleshooting
 
-For partial or failed delivery, read `issue.message` and `issue.next_step`. Keep the files listed in `images`; another request creates new images and can incur additional charges.
+For partial or failed delivery, read `issue.message` and `issue.next_step`. Keep saved files and report known costs and any uncertainty. After a partial delivery or uncertain completion, wait for the user to approve another paid attempt before requesting only the missing images.
 
 - **Credentials or access:** the server operator must configure the selected provider's key and account access. Do not pass API keys in tool arguments.
 - **Unsupported arguments** return `INVALID_MODEL_OPTION` when validation reaches the handler. Read `issue.message` and `issue.next_step` together. If the prompt is too long, remove repetition while keeping required wording and constraints. For an unsupported file type, confirm an acceptable deliverable before changing the extension. Never repeat the original request unchanged.

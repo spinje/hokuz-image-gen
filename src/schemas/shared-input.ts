@@ -31,3 +31,15 @@ export const OutputFormatSchema = z.enum(OUTPUT_FORMATS, {
   "Omit to infer from .jpg, .jpeg, .png or .webp. Other extensions default to jpeg except .svg and .gif, which are " +
   "rejected. These tools save still images only. If the task requires vector artwork or animation, use another tool."
 );
+
+export const TransparentBackgroundSchema = z.boolean().optional().describe(
+  "Set true for transparency with OpenAI and PNG or WebP. Default is false (opaque). Gemini rejects true. " +
+  "To verify transparency, also set include_preview=true on this call. No model supports transparency at 4K, 0.5K or the four extreme ratios."
+);
+
+export const IncludePreviewSchema = z.boolean().default(false).describe(
+  "Set true to verify transparency or inspect a reduced JPEG. images[].preview.alpha.min below 255 confirms nonopaque pixels, " +
+  "0 confirms fully transparent pixels and max above 0 confirms visible pixels. Inspect edges visually. Nonopaque originals " +
+  "appear on white and navy. Adds local processing and payload, no provider request. If preview_warning appears, inspect " +
+  "the saved file without regenerating. Default is false."
+);

@@ -362,7 +362,7 @@ describe("API error mapping", () => {
     const error = await generateImage("p", baseConfig).catch(e => e as ToolError);
     expect(error).toMatchObject({ issue: {
       code: ErrorType.API_ERROR, message: expect.stringContaining("Completion and billing could not be confirmed"),
-      next_step: expect.stringContaining("may also incur a charge"),
+      next_step: expect.stringMatching(/Do not automatically retry.*may also incur a charge.*wait for the user's decision/),
     } });
     expect(error).toBeInstanceOf(ToolError);
     expect(JSON.stringify((error as ToolError).issue)).not.toContain("details");

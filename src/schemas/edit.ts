@@ -10,7 +10,7 @@ import {
   LIMITS,
 } from "../constants.js";
 import { ComplexitySchema, ModelSchema, QualitySchema } from "./model-options.js";
-import { OutputFormatSchema, OutputPathSchema, promptSchema } from "./shared-input.js";
+import { IncludePreviewSchema, OutputFormatSchema, OutputPathSchema, promptSchema, TransparentBackgroundSchema } from "./shared-input.js";
 import { OUTPUT_SIZES_DESCRIPTION } from "./output-sizes.js";
 
 /**
@@ -54,16 +54,12 @@ export const EditImageInputSchema = z
       .enum(EDIT_ASPECT_RATIOS)
       .default("auto")
       .describe(
-        `Target aspect ratio; the delivered pixel size can differ from it by a few percent. Options: auto, match_input, ${ASPECT_RATIOS.join(", ")}. ` +
-          "'auto' (default): Gemini omits the ratio and still applies resolution (1K unless set); OpenAI " +
-          "chooses the output size itself and rejects an explicit resolution. Neither guarantees the original " +
-          "framing, and no size is known in advance; set an explicit ratio to request a target shape. " +
-          "'match_input': the ratio this model supports nearest the first image's shape (JPEG EXIF orientation applied), then " +
-          "exactly as if that ratio were passed. It matches shape only: resolution still sets the pixel size, and OpenAI accepts " +
-          "resolution with it. For extreme shapes the nearest supported ratio can be far off (only gemini-3.1-flash-image has " +
-          "1:4-8:1); settings echoes the chosen ratio, matched_input_size and match_error_pct. The first image must be JPEG, " +
-          "PNG, WebP or GIF, not HEIC/HEIF. The extreme ratios (1:4, 4:1, 1:8, 8:1) are " +
-          `supported only by gemini-3.1-flash-image; OpenAI models accept the other ten. ${OUTPUT_SIZES_DESCRIPTION} Default: auto`
+        "For OpenAI edits with resolution, choose match_input or an explicit ratio. Default auto lets OpenAI pick the size " +
+          "and rejects resolution. Gemini auto still applies resolution (default 1K). " +
+          "match_input targets the nearest supported ratio to the first image after EXIF orientation. Use JPEG, PNG, WebP " +
+          "or a Gemini GIF as the first input. Check images[].input_aspect_change_pct for actual shape change versus the original. " +
+          "Framing can change. Only gemini-3.1-flash-image supports 1:4, 4:1, 1:8 and 8:1. " +
+          OUTPUT_SIZES_DESCRIPTION
       ),
 
     // No .default(): see gotcha 7. With one, an explicit resolution could not
@@ -86,22 +82,8 @@ export const EditImageInputSchema = z
     quality: QualitySchema,
     complexity: ComplexitySchema,
 
-    transparent_background: z
-      .boolean()
-      .optional()
-      .describe(
-        "OpenAI models only; requires output_format png or webp (or a .png/.webp output_path). " +
-          "Gemini models reject true; false is accepted on every model. Default: false (opaque)."
-      ),
-
-    include_preview: z.boolean().default(false).describe(
-      "Include a reduced JPEG preview of each saved image in the tool result, for clients that display " +
-      "MCP image content. Images that are not fully opaque are shown on white (left) and navy (right). " +
-      "The saved original is unchanged and remains authoritative; the alpha measurements describe its " +
-      "pixels, not whether a cutout is clean. Adds local processing and payload, never another provider " +
-      "request. If a preview cannot be made, the call still succeeds with images[].preview_warning: " +
-      "inspect the saved file instead of regenerating. Default: false."
-    ),
+    transparent_background: TransparentBackgroundSchema,
+    include_preview: IncludePreviewSchema,
 
     num_images: z
       .number()

@@ -364,6 +364,32 @@ export function getUnsupportedModelOption(args: {
   const caps = IMAGE_MODEL_CAPABILITIES[args.model];
   const who = `Model '${args.model}' (${caps.label})`;
 
+  // Check transparency first. A model switch that loses alpha is not a fix.
+  if (args.transparentBackground) {
+    const { resolution, aspectRatio } = args;
+    const transparent = IMAGE_MODELS.filter(model => IMAGE_MODEL_CAPABILITIES[model].supportsTransparentBackground);
+    const conflicts = [];
+    if (resolution && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].resolutions.includes(resolution))) {
+      conflicts.push(`resolution '${resolution}'`);
+    }
+    if (aspectRatio && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].aspectRatios.includes(aspectRatio))) {
+      conflicts.push(`aspect_ratio '${aspectRatio}'`);
+    }
+    if (conflicts.length) {
+      return {
+        message: `No supported model combines transparent_background=true with ${conflicts.join(" and ")}.`,
+        next_step: "Confirm which requirement can change. Transparent output requires OpenAI and PNG or WebP. Choose 1K or 2K and a supported ratio such as 1:1 or 16:9. If all requirements are mandatory, use another workflow.",
+      };
+    }
+    if (!caps.supportsTransparentBackground) {
+      const editHint = resolution && !aspectRatio ? " To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio." : "";
+      return {
+        message: `${who} does not support transparent_background.`,
+        next_step: `Use a model that supports it (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+      };
+    }
+  }
+
   if (args.resolution !== undefined && !caps.resolutions.includes(args.resolution)) {
     return { message: `${who} does not support resolution '${args.resolution}'. Supported resolutions: ${caps.resolutions.join(", ")}.`, next_step: `Choose one of those, or a model that supports '${args.resolution}': ${modelsWhere((c) => c.resolutions.includes(args.resolution!))}.` };
   }
@@ -379,7 +405,7 @@ export function getUnsupportedModelOption(args: {
     args.aspectRatio === undefined &&
     args.resolution !== undefined
   ) {
-    return { message: `${who} cannot apply resolution '${args.resolution}' when aspect_ratio is 'auto' because the provider chooses the output size.`, next_step: `Set an aspect_ratio to control the size (match_input keeps the first image's shape), or omit resolution.` };
+    return { message: `${who} cannot apply resolution '${args.resolution}' when aspect_ratio is 'auto' because the provider chooses the output size.`, next_step: "To keep resolution, set aspect_ratio to 'match_input' for the nearest supported shape or choose an explicit ratio. To let the model choose the size, omit resolution." };
   }
 
   if (args.outputFormat !== undefined && !caps.outputFormats.includes(args.outputFormat)) {
@@ -406,15 +432,8 @@ export function getUnsupportedModelOption(args: {
     return { message: `${who} does not accept 'temperature'; it is a Gemini-only option.`, next_step: `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.supportsTemperature)}.` };
   }
 
-  // Only `true` asks for something a model may not be able to do; `false` is
-  // what every model does anyway.
-  if (args.transparentBackground) {
-    if (!caps.supportsTransparentBackground) {
-      return { message: `${who} does not support transparent_background.`, next_step: `Use a model that supports it (${modelsWhere((c) => c.supportsTransparentBackground)}) with output_format png or webp.` };
-    }
-    if (args.outputFormat === "jpeg") {
-      return { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "For a transparent still image, set output_format to 'png' or 'webp' and use a matching output_path. Omit transparent_background only if an opaque result is acceptable." };
-    }
+  if (args.transparentBackground && args.outputFormat === "jpeg") {
+    return { message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).", next_step: "For a transparent still image, set output_format to 'png' or 'webp' and use a matching output_path. Omit transparent_background only if an opaque result is acceptable." };
   }
 
   if (args.inputImageCount !== undefined && args.inputImageCount > caps.maxInputImages) {

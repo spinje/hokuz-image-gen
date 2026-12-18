@@ -101,7 +101,7 @@ describe("image tool pipeline", () => {
     expect(firstText(result)).toContain("quality medium, complexity low");
     expect(output).toMatchObject({ status: "partial", issue: {
       code: "API_RATE_LIMIT", message: "Account limit reached.",
-      next_step: "Wait until capacity is available. Keep the 1 saved image(s). If making another request, set num_images to 2 for only the missing images.",
+      next_step: "Stop and report the partial result. Keep the saved files. Wait until capacity is available. Only after the user approves another paid attempt, set num_images to 2 for the missing images.",
     } });
     expect(output.images).toHaveLength(1);
     expect(firstText(result)).toContain(output.images[0].path);
@@ -410,7 +410,10 @@ describe("inline previews through MCP", () => {
       filesAtFirstPreview = (await fs.readdir(tmp)).sort();
       throw new Error("arbitrary native details must not leak");
     });
-    const result = await harness.callTool(TOOL, { prompt: "p", model: "gpt-image-2.6-flare", output_path: path.join(tmp, "out.png"), num_images: 2, include_preview: true });
+    const result = await harness.callTool(TOOL, {
+      prompt: "p", model: "gpt-image-2.6-flare", output_path: path.join(tmp, "out.png"),
+      num_images: 2, transparent_background: true, include_preview: true,
+    });
     expect(filesAtFirstPreview).toEqual(["out-2.png", "out.png"]);
     expect(generateMock).toHaveBeenCalledTimes(1);
     expect(result.isError).toBeFalsy();
@@ -421,6 +424,7 @@ describe("inline previews through MCP", () => {
     expect(result.content[2].type).toBe("image");
     expect(result.content[1]).toMatchObject({ type: "text", text: expect.stringContaining(output.images[1].path) });
     expect(firstText(result)).toContain(output.images[0].preview_warning);
+    expect(firstText(result)).not.toContain("Transparency requested but unverified");
     expect(firstText(result)).not.toContain("arbitrary native details");
     for (const saved of output.images) expect(await fs.readFile(saved.path)).toEqual(bytes);
   });

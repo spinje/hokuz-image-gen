@@ -285,6 +285,29 @@ describe(TOOL, () => {
   });
 
   describe("aspect_ratio match_input", () => {
+    it("names the real transparency conflict before loading, without exposing the stand-in ratio", async () => {
+      const load = vi.spyOn(files, "loadInputImage");
+      const args = {
+        prompt: "p", image_paths: [first], output_path: path.join(tmp, "art.png"),
+        transparent_background: true, model: "gpt-image-2.6-flare", resolution: "2K",
+      };
+      const rejected = await harness.callTool(TOOL, { ...args, aspect_ratio: "match_input", resolution: "4K" });
+      expect(rejected.structuredContent).toMatchObject({ issue: {
+        code: "INVALID_MODEL_OPTION",
+        message: "No supported model combines transparent_background=true with resolution '4K'. Generation did not start.",
+      } });
+      const wrongModel = await harness.callTool(TOOL, { ...args, model: "gemini-3.1-flash-lite-image" });
+      expect(firstText(wrongModel)).toContain("gpt-image-2.6-flare");
+      expect(firstText(wrongModel)).toContain("set aspect_ratio to 'match_input'");
+      expect(load).not.toHaveBeenCalled();
+      expect(editMock).not.toHaveBeenCalled();
+      await fs.writeFile(first, pngHeader(1200, 896));
+      const accepted = await harness.callTool(TOOL, { ...args, aspect_ratio: "match_input" });
+      expect(accepted.structuredContent).toMatchObject({ status: "complete", settings: { aspect_ratio: "4:3" } });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(editMock).toHaveBeenCalledTimes(1);
+    });
+
     async function pngFile(name: string, width: number, height: number): Promise<string> {
       const file = path.join(tmp, name);
       await fs.writeFile(file, pngHeader(width, height));

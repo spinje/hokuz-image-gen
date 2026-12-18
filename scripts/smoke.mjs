@@ -179,6 +179,7 @@ async function main() {
       const [image] = out.images;
       const size = `${image.width}x${image.height}`;
       assert(out.settings.expected_size === "896x1200", `settings.expected_size is ${out.settings.expected_size}`);
+      assert(image.input_aspect_change_pct === 3.7, `expected 3.7% wider than input, got ${image.input_aspect_change_pct}%`);
       assert(size === out.settings.expected_size, `expected ${out.settings.expected_size}, delivered ${size}`);
       await assertJpeg(image.path);
       return `${image.path} ${size}`;
@@ -255,6 +256,7 @@ async function main() {
       const [image] = out.images;
       const actual = jpegPixelSize(await fs.readFile(image.path));
       assert(out.settings.matched_input_size === "1360x768" && out.settings.aspect_ratio === "16:9", "input ratio did not resolve to 16:9");
+      assert(image.input_aspect_change_pct === 0, "delivered ratio differs from the original");
       assert(out.settings.expected_size === "1360x768" && image.width === 1360 && image.height === 768, "unexpected size");
       assert(actual && actual.width === image.width && actual.height === image.height, "matched size differs from JPEG");
       return image.path;
