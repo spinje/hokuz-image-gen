@@ -19,8 +19,19 @@ import {
   ToolError,
   ErrorType,
 } from "../types.js";
+import type { ProviderSelection } from "../services/provider-selection.js";
 import * as gemini from "./gemini.js";
 import * as openai from "./openai.js";
+
+function requireActiveModel(model: ImageModel, selection: ProviderSelection): void {
+  if (!selection.models.includes(model)) {
+    throw new ToolError(
+      ErrorType.INVALID_MODEL_OPTION,
+      "The requested model is not enabled on this server.",
+      `Choose an enabled model: ${selection.models.join(", ")}.`
+    );
+  }
+}
 
 /**
  * Throw INVALID_MODEL_OPTION before any provider request is made — and, for an
@@ -28,34 +39,47 @@ import * as openai from "./openai.js";
  */
 export function validateGenerationConfig(
   config: GenerationConfig,
-  options: { prompt: string; inputImageCount?: number }
+  options: { prompt: string; inputImageCount?: number },
+  selection: ProviderSelection
 ): void {
+  requireActiveModel(config.model, selection);
   const provider = IMAGE_MODEL_CAPABILITIES[config.model].provider;
-  const limit = PROMPT_LIMITS[provider];
-  // Multipart form fields serialize each line break as CRLF. Count the wire
-  // representation without changing the caller's prompt or JSON generations.
-  const multipart = provider === "openai" && options.inputImageCount !== undefined;
-  const text = multipart ? options.prompt.replace(/\r\n?|\n/g, "\r\n") : options.prompt;
-  if (text.length > limit) {
-    // JSON Schema counts Unicode code points. JS string length counts UTF-16 units.
-    const length = Array.from(text).length;
-    if (length > limit) {
-      const excess = length - limit;
-      const units = multipart && text.includes("\n") ? " after counting each edit line break as two characters" : "";
-      throw new ToolError(
-        ErrorType.INVALID_MODEL_OPTION,
-        `prompt has ${length.toLocaleString("en-US")} characters${units}. The limit for '${config.model}' is ${limit.toLocaleString("en-US")}.`,
-        `Shorten prompt by at least ${excess.toLocaleString("en-US")} character${excess === 1 ? "" : "s"}. Preserve required text and constraints, then submit the revised request.`
-      );
-    }
+  const editing = options.inputImageCount !== undefined;
+  const over = promptExcess(provider, options.prompt, editing);
+  if (over) {
+    const { length, limit, units } = over;
+    const excess = length - limit;
+    throw new ToolError(
+      ErrorType.INVALID_MODEL_OPTION,
+      `prompt has ${length.toLocaleString("en-US")} characters${units}. The limit for '${config.model}' is ${limit.toLocaleString("en-US")}.`,
+      `Shorten prompt by at least ${excess.toLocaleString("en-US")} character${excess === 1 ? "" : "s"}. Preserve required text and constraints, then submit the revised request.`
+    );
   }
-  validateModelOptions(config, options.inputImageCount, "paid");
+  validateModelOptions(config, options.inputImageCount, "paid", selection,
+    candidate => candidate === provider || !promptExcess(candidate, options.prompt, editing));
+}
+
+function promptExcess(provider: Provider, prompt: string, editing: boolean) {
+  const limit = PROMPT_LIMITS[provider];
+  // Multipart edits serialize line breaks as CRLF. Count Unicode code points on the wire.
+  const multipart = provider === "openai" && editing;
+  const text = multipart ? prompt.replace(/\r\n?|\n/g, "\r\n") : prompt;
+  if (text.length <= limit) return;
+  const length = Array.from(text).length;
+  if (length <= limit) return;
+  const units = multipart && text.includes("\n") ? " after counting each edit line break as two characters" : "";
+  return { length, limit, units };
 }
 
 export function validateModelOptions(
-  config: GenerationConfig, inputImageCount: number | undefined, context: "paid" | "preflight"
+  config: GenerationConfig,
+  inputImageCount: number | undefined,
+  context: "paid" | "preflight",
+  selection: ProviderSelection,
+  acceptsPrompt?: (provider: Provider) => boolean
 ): void {
-  const issue = getUnsupportedModelOption({ ...config, inputImageCount }, context);
+  requireActiveModel(config.model, selection);
+  const issue = getUnsupportedModelOption({ ...config, inputImageCount }, context, selection.models, acceptsPrompt);
   if (issue) {
     throw new ToolError(ErrorType.INVALID_MODEL_OPTION, issue.message, issue.next_step);
   }
@@ -133,9 +157,10 @@ export function providerLabel(provider: Provider): string {
 export async function generateImage(
   prompt: string,
   config: GenerationConfig,
-  signal?: AbortSignal
+  signal: AbortSignal | undefined,
+  selection: ProviderSelection
 ): Promise<ImageResponse> {
-  validateGenerationConfig(config, { prompt });
+  validateGenerationConfig(config, { prompt }, selection);
   return providerFor(config.model).generateImage(prompt, config, signal);
 }
 
@@ -146,15 +171,16 @@ export async function editImage(
   prompt: string,
   inputImages: InputImage[],
   config: GenerationConfig,
-  signal?: AbortSignal
+  signal: AbortSignal | undefined,
+  selection: ProviderSelection
 ): Promise<ImageResponse> {
-  validateGenerationConfig(config, { prompt, inputImageCount: inputImages.length });
+  validateGenerationConfig(config, { prompt, inputImageCount: inputImages.length }, selection);
   return providerFor(config.model).editImage(prompt, inputImages, config, signal);
 }
 
 /**
- * Providers whose API key is present in the environment. The server refuses to
- * start with none, and names the enabled ones in its startup banner.
+ * Providers whose API key is present in the environment. Startup applies
+ * operator policy to this list before registering tools.
  */
 export function enabledProviders(): Provider[] {
   const providers = Object.keys(PROVIDERS) as Provider[];

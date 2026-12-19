@@ -78,7 +78,7 @@ describe(TOOL, () => {
       structuredContent: { status: "failed", issue: {
         code: "INVALID_MODEL_OPTION",
         message: expect.stringContaining("Model 'gemini-3.1-flash-image' (Nano Banana 2) does not accept 'complexity'."),
-        next_step: "Omit it or use gpt-image-2.6-flare or gpt-image-2.6-sunburst.",
+        next_step: "To keep these settings, choose an enabled model: gpt-image-2.6-flare, gpt-image-2.6-sunburst.",
       } },
     });
     expect(load).not.toHaveBeenCalled();
@@ -404,6 +404,28 @@ it("forwards include_preview only to the shared pipeline while keeping edit inpu
   expect(editMock).toHaveBeenCalledExactlyOnceWith("p", [
     { data: Buffer.from("second-image").toString("base64"), mimeType: "image/webp" },
     { data: Buffer.from("first-image").toString("base64"), mimeType: "image/png" },
-  ], { model: DEFAULTS.model, aspectRatio: undefined, resolution: undefined, outputFormat: "jpeg", temperature: undefined, quality: undefined, transparentBackground: undefined }, expect.any(AbortSignal));
+  ], { model: DEFAULTS.model, aspectRatio: undefined, resolution: undefined, outputFormat: "jpeg", temperature: undefined, quality: undefined, transparentBackground: undefined }, expect.any(AbortSignal), expect.objectContaining({ defaultModel: DEFAULTS.model }));
   expect(await fs.readFile(path.join(tmp, "preview.jpg"))).toEqual(bytes);
+});
+
+it("checks reference count, auto sizing and multipart length before suggesting a model", async () => {
+  const load = vi.spyOn(files, "loadInputImage");
+  const args = { prompt: "p", output_path: tmp, image_paths: Array(15).fill(first) };
+  for (const extra of [{ resolution: "4K", aspect_ratio: "match_input" }, { temperature: 0 },
+    { prompt: "a".repeat(31_999) + "\n" }]) {
+    const rejected = await harness.callTool(TOOL, { ...args, ...extra });
+    expect(firstText(rejected)).toContain("Confirm which requirement can change");
+    expect(firstText(rejected)).not.toMatch(/OpenAI|gpt-image/);
+    if ("prompt" in extra) expect(firstText(rejected)).toContain("prompt limit");
+  }
+  const auto = await harness.callTool(TOOL, { ...args, resolution: "2K" });
+  expect(firstText(auto)).toContain("match_input");
+  const withRatio = await harness.callTool(TOOL, { ...args, resolution: "2K", aspect_ratio: "match_input" });
+  expect(firstText(withRatio)).toContain("gpt-image-2.6-flare");
+  expect(load).not.toHaveBeenCalled();
+  expect(editMock).not.toHaveBeenCalled();
+  const valid = await harness.callTool(TOOL, { ...args, model: "gpt-image-2.6-flare" });
+  expect(valid.structuredContent).toMatchObject({ status: "complete" });
+  expect(load).toHaveBeenCalledTimes(15);
+  expect(editMock).toHaveBeenCalledTimes(1);
 });

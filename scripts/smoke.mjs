@@ -2,7 +2,7 @@
 /**
  * Paid live check of the built server over stdio: `npm run build && npm run smoke`.
  * Four OpenAI requests (both models, including a transparent preview with sharp)
- * and three Gemini requests when both keys are set, plus free rejections.
+ * and three Gemini requests when both providers are enabled, plus local checks.
  * About $0.20 combined. Automatic edit size can change the cost.
  * Keys are passed to the child process and never printed. This is a CLI, not
  * the server, so stdout is its report channel.
@@ -18,8 +18,6 @@ import * as zlib from "node:zlib";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, "..", "dist", "index.js");
-const HAS_GEMINI = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
-const HAS_OPENAI = Boolean(process.env.OPENAI_API_KEY);
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 let failures = 0;
@@ -42,6 +40,7 @@ async function step(name, run) {
 
 /** Call a tool and require a successful result; accumulate any reported cost. */
 async function callOk(client, tool, args) {
+  assert(args.model, "a live smoke request requires an explicit model");
   const result = await client.callTool({ name: tool, arguments: args });
   assert(!result.isError, `tool returned an error: ${result.content?.[0]?.text}`);
   const output = result.structuredContent;
@@ -95,19 +94,15 @@ async function assertJpeg(file) {
 }
 
 async function main() {
+  if (process.argv.slice(2).some(arg => arg !== "--local")) throw new Error("Expected no arguments or --local.");
   await fs.access(SERVER).catch(() => {
     throw new Error(`Error: ${SERVER} is missing. Run 'npm run build' first.`);
   });
-  if (!HAS_GEMINI && !HAS_OPENAI) {
-    throw new Error(
-      "Error: no provider key in the environment. Set GEMINI_API_KEY (or GOOGLE_API_KEY) and/or OPENAI_API_KEY and run again."
-    );
-  }
-  if (!HAS_GEMINI) console.log("skip Gemini steps - no GEMINI_API_KEY/GOOGLE_API_KEY");
-  if (!HAS_OPENAI) console.log("skip OpenAI steps - no OPENAI_API_KEY");
-
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hokuz-smoke-"));
-  console.log(`Writing into ${dir}`);
+  const { enabledProviders } = await import("../dist/providers/index.js");
+  const { resolveProviderSelection } = await import("../dist/services/provider-selection.js");
+  const selection = resolveProviderSelection(enabledProviders(), process.env.HOKUZ_PROVIDERS, process.env.HOKUZ_DEFAULT_MODEL);
+  if (!selection.gemini) console.log("skip Gemini steps - provider disabled");
+  if (!selection.openai) console.log("skip OpenAI steps - provider disabled");
 
   const client = new Client({ name: "hokuz-smoke", version: "0.0.0" });
   const transport = new StdioClientTransport({
@@ -117,23 +112,77 @@ async function main() {
   });
   await client.connect(transport);
 
-  await step("local comparison of three wide transparent outputs", async () => {
+  const { tools } = await client.listTools();
+  for (const tool of tools) {
+    const ids = tool.inputSchema.properties.model.enum;
+    assert(JSON.stringify(ids) === JSON.stringify(selection.models), "unexpected model selection, stopping before paid checks");
+  }
+  await step("local comparison of enabled models", async () => {
     const plan = await client.callTool({
       name: "hokuz_preflight_image",
       arguments: {
-        operation: "generate", compare_models: true, num_images: 3, resolution: "2K",
-        aspect_ratio: "16:9", output_format: "png", transparent_background: true,
+        operation: "generate", compare_models: true, num_images: 3, aspect_ratio: "16:9",
+        ...(selection.openai && { resolution: "2K", output_format: "png", transparent_background: true }),
       },
     });
     const rows = plan.structuredContent?.results;
-    assert(rows?.length === 5, "expected five model alternatives");
-    assert(rows.slice(0, 3).every(row => row.status === "incompatible"), "Gemini cannot provide transparency");
-    assert(rows.slice(3).every(row => row.status === "compatible" && row.expected_size === "2736x1536" &&
-      row.output_only_usd_batch === 0.14382), "incorrect OpenAI batch estimate");
+    assert(JSON.stringify(rows?.map(row => row.model)) === JSON.stringify(selection.models), "unexpected alternatives");
+    for (const row of rows) {
+      if (row.model.startsWith("gpt-image-")) {
+        assert(row.status === "compatible" && row.expected_size === "2736x1536" &&
+          row.output_only_usd_batch === 0.14382, "incorrect OpenAI batch estimate");
+      } else if (selection.openai) {
+        assert(row.status === "incompatible", "Gemini cannot provide transparency");
+      } else {
+        assert(row.status === "compatible" && row.expected_size === "1376x768", "incorrect Gemini size");
+      }
+    }
   });
 
+  // These checks must remain local even if an option becomes valid in a future release.
+  const mixed = selection.gemini && selection.openai;
+  const flash = "gemini-3.1-flash-image";
+  const flare = "gpt-image-2.6-flare";
+  const rejections = [
+    ["Lite + 2K", { model: "gemini-3.1-flash-lite-image", resolution: "2K" }, "resolution"],
+    ["Flare + 4K", { model: flare, resolution: "4K" }, "resolution", !mixed],
+    ["Flare + 1:4", { model: flare, aspect_ratio: "1:4" }, mixed ? "aspect ratio" : "aspect_ratio", !mixed],
+    ["Gemini + quality", { model: flash, quality: "low" }, "quality", !mixed],
+    ["Gemini + complexity", { model: flash, complexity: "low" }, "complexity", !mixed],
+    ["Flare + temperature", { model: flare, temperature: 0.5 }, "temperature", !mixed],
+    ["Flare + transparent + jpeg", { model: flare, transparent_background: true, output_format: "jpeg" }, "transparent_background"],
+    ["Gemini edit with 15 images", { model: flash, input_count: 15 }, mixed ? "input images" : "input_count", !mixed],
+  ];
+  for (const [name, args, expected, schemaError] of rejections) {
+    if (!selection.models.includes(args.model)) continue;
+    await step(`reject ${name}`, async () => {
+      const result = await client.callTool({
+        name: "hokuz_preflight_image",
+        arguments: { operation: args.input_count ? "edit" : "generate", ...args },
+      });
+      const row = result.structuredContent?.results[0];
+      const text = result.content?.[0]?.text ?? "";
+      if (schemaError) {
+        assert(result.isError && text.includes("Input validation error") && text.includes(expected),
+          `expected schema error for ${expected}: ${text}`);
+      } else {
+        assert(!result.isError && row?.status === "incompatible" && row.model === args.model &&
+          row.issue?.code === "INVALID_MODEL_OPTION" && row.issue.message.includes(expected) && row.issue.next_step,
+          `expected a model conflict for ${expected}: ${text}`);
+      }
+    });
+  }
+  if (failures || process.argv.includes("--local")) {
+    await client.close();
+    if (failures) throw new Error("Local checks failed. No paid calls made.");
+    console.log("Local checks passed. No paid calls made.");
+    return;
+  }
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hokuz-smoke-"));
+  console.log(`Writing into ${dir}`);
   let geminiImage;
-  if (HAS_GEMINI) {
+  if (selection.gemini) {
     await step("Gemini Lite generate 1K 4:3", async () => {
       const out = await callOk(client, "hokuz_generate_image", {
         prompt: "A single red apple on a white table, studio lighting",
@@ -201,7 +250,7 @@ async function main() {
     });
   }
 
-  if (HAS_OPENAI) {
+  if (selection.openai) {
     const { jpegPixelSize } = await import("../dist/services/image-size.js");
     let flareImage;
     await step("Flare generate low 16:9", async () => {
@@ -281,71 +330,19 @@ async function main() {
     });
   }
 
-  const missing = Array.from({ length: 15 }, (_, i) => path.join(dir, `nope-${i}.png`));
-  // A HEIC's size has no cheap header, so match_input rejects it after loading, before any request.
-  const heic = path.join(dir, "photo.heic");
-  await fs.writeFile(heic, "not really a heic");
-  const rejections = [
-    ["Lite + 2K", "resolution", { model: "gemini-3.1-flash-lite-image", resolution: "2K" }],
-    ["Flare + 4K", "resolution", { model: "gpt-image-2.6-flare", resolution: "4K" }],
-    ["Flare + 1:4", "aspect ratio", { model: "gpt-image-2.6-flare", aspect_ratio: "1:4" }],
-    ["Gemini + quality", "quality", { quality: "low" }],
-    ["Gemini + complexity", "complexity", { complexity: "low" }],
-    ["Flare + temperature", "temperature", { model: "gpt-image-2.6-flare", temperature: 0.5 }],
-    ["Flare + transparent + jpeg", "transparent_background", { model: "gpt-image-2.6-flare", transparent_background: true, output_format: "jpeg" }],
-    ["Gemini edit with 15 images", "input images", { image_paths: missing }],
-  ];
-
-  for (const [name, option, args] of rejections) {
-    await step(`reject ${name}`, async () => {
-      const started = Date.now();
-      const result = await client.callTool({
-        name: args.image_paths ? "hokuz_edit_image" : "hokuz_generate_image",
-        arguments: { prompt: "a placeholder prompt", output_path: dir, ...args },
-      });
-      const elapsed = Date.now() - started;
-      const text = result.content?.[0]?.text ?? "";
-      assert(result.isError === true, `expected an error result, got: ${text}`);
-      const issue = result.structuredContent?.issue;
-      assert(result.structuredContent?.status === "failed" && issue?.next_step, `missing failure/recovery information: ${text}`);
-      assert(issue.code === "INVALID_MODEL_OPTION" && issue.message.includes(option), `wrong rejection for ${option}: ${text}`);
-      assert(elapsed < 1000, `took ${elapsed}ms, so it was not rejected pre-flight`);
-      return text.slice(0, 90);
-    });
-  }
-
-  // Needs the Gemini key: without it the call fails on MISSING_API_KEY before the image loads.
-  if (HAS_GEMINI) {
-    await step("reject Gemini edit match_input on HEIC", async () => {
-      const started = Date.now();
-      const result = await client.callTool({
-        name: "hokuz_edit_image",
-        arguments: { prompt: "a placeholder prompt", output_path: dir, image_paths: [heic], aspect_ratio: "match_input" },
-      });
-      const elapsed = Date.now() - started;
-      const text = result.content?.[0]?.text ?? "";
-      const issue = result.structuredContent?.issue;
-      assert(result.isError === true, `expected an error result, got: ${text}`);
-      assert(issue?.code === "INVALID_IMAGE_PATH", `expected issue.code INVALID_IMAGE_PATH, got ${issue?.code}: ${text}`);
-      assert(issue.message.includes("match_input"), `the message does not name match_input: ${issue.message}`);
-      assert(elapsed < 1000, `took ${elapsed}ms, so it was not rejected pre-flight`);
-      return text.slice(0, 90);
-    });
-  }
-
   await client.close();
 
   // The only check that ties our Gemini error mapping to the real SDK. The
   // classification duck-types `status` off an internal error class, so a bump
   // that renames or re-types it leaves every unit test green while every live
   // failure degrades to a generic retry. A rejected key is free.
-  if (HAS_GEMINI) {
+  if (selection.gemini) {
     await step("live: a rejected Gemini key maps to MISSING_API_KEY", async () => {
       const badKeyClient = new Client({ name: "hokuz-smoke-badkey", version: "0.0.0" });
       const badKeyTransport = new StdioClientTransport({
         command: process.execPath,
         args: [SERVER],
-        env: { ...process.env, GEMINI_API_KEY: "not-a-real-key", GOOGLE_API_KEY: "" },
+        env: { GEMINI_API_KEY: "not-a-real-key", GOOGLE_API_KEY: "", OPENAI_API_KEY: "", HOKUZ_PROVIDERS: "gemini" },
       });
       await badKeyClient.connect(badKeyTransport);
       try {

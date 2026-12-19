@@ -285,3 +285,63 @@ describe("settings echo", () => {
     expect(sdk.generate).not.toHaveBeenCalled();
   });
 });
+
+describe("selected provider routing", () => {
+  it.each([
+    ["openai", undefined, "gpt-image-2.6-flare"],
+    ["gemini", undefined, "gemini-3.1-flash-image"],
+    ["openai,gemini", "gpt-image-2.6-sunburst", "gpt-image-2.6-sunburst"],
+    ["gemini", "gemini-3-pro-image", "gemini-3-pro-image"],
+  ])("aligns omitted models across preflight, generation and editing for %s with override %s", async (setting, override, model) => {
+    const { resolveProviderSelection } = await import("../../services/provider-selection.js");
+    const client = await connectTestClient(resolveProviderSelection(["openai", "google"], setting, override));
+    const response = { data: [{ b64_json: IMG }], size: "1024x1024" };
+    sdk.generate.mockResolvedValue(response);
+    sdk.edit.mockResolvedValue(response);
+    try {
+      for (const operation of ["generate", "edit"]) {
+        const preflight = await client.callTool("hokuz_preflight_image", { operation });
+        const paid = await client.callTool(`hokuz_${operation}_image`, {
+          prompt: "p", output_path: tmp, ...(operation === "edit" && { image_paths: [input] }),
+        });
+        expect(paid.structuredContent).toMatchObject({ status: "complete", settings: { model } });
+        const { expected_size, ...settings } = settingsOf(paid)!;
+        expect(preflight.structuredContent?.results).toMatchObject([{ model, settings, expected_size: expected_size ?? null }]);
+      }
+      const requests = [...sdk.interactions.mock.calls, ...sdk.generate.mock.calls, ...sdk.edit.mock.calls];
+      expect(requests.map(([request]) => request.model)).toEqual([model, model]);
+      expect(sdk.interactions).toHaveBeenCalledTimes(model.startsWith("gemini") ? 2 : 0);
+    } finally { await client.close(); }
+  });
+
+  it("rejects stale IDs, inferred formats and hidden options before loading or charging, even with both keys set", async () => {
+    const { resolveProviderSelection } = await import("../../services/provider-selection.js");
+    const client = await connectTestClient(resolveProviderSelection(["openai", "google"], "gemini"));
+    const files = await import("../../services/file-utils.js");
+    const load = vi.spyOn(files, "loadInputImage");
+    const args = { prompt: "p", image_paths: [input], output_path: tmp };
+    try {
+      for (const stale of [
+        { model: "gpt-image-2.6-flare" }, { model: "gpt-image-2.5-flare" }, { quality: "low" }, { transparent_background: false },
+      ]) {
+        const result = await client.callTool("hokuz_edit_image", { ...args, ...stale });
+        expect(result.isError).toBe(true);
+        expect(firstText(result)).toContain("Input validation error");
+        expect(firstText(result)).not.toMatch(/OpenAI|gpt-image/);
+      }
+      const inferred = await client.callTool("hokuz_edit_image", { ...args, output_path: path.join(tmp, "logo.png") });
+      expect(inferred.structuredContent).toMatchObject({ issue: { next_step: expect.stringContaining(".jpg") } });
+      expect(firstText(inferred)).not.toMatch(/OpenAI|gpt-image/);
+      expect(load).not.toHaveBeenCalled();
+      expect(sdk.edit).not.toHaveBeenCalled();
+      expect(sdk.interactions).not.toHaveBeenCalled();
+      const valid = await client.callTool("hokuz_edit_image", args);
+      expect(valid.structuredContent).toMatchObject({ status: "complete" });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(sdk.interactions).toHaveBeenCalledTimes(1);
+    } finally {
+      load.mockRestore();
+      await client.close();
+    }
+  });
+});

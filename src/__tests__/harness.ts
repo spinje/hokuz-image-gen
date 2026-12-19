@@ -7,6 +7,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { resolveProviderSelection } from "../services/provider-selection.js";
 import { createServer } from "../server.js";
 
 export interface ToolCallResult {
@@ -15,13 +16,13 @@ export interface ToolCallResult {
   structuredContent?: Record<string, unknown>;
 }
 
-export async function connectTestClient(): Promise<{
+export async function connectTestClient(selection = resolveProviderSelection(["google", "openai"])): Promise<{
   client: Client;
   callTool: (name: string, args: Record<string, unknown>) => Promise<ToolCallResult>;
   close: () => Promise<void>;
 }> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = createServer();
+  const server = createServer(selection);
   await server.connect(serverTransport);
 
   const client = new Client({ name: "hokuz-test-client", version: "0.0.0" });

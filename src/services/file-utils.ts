@@ -443,19 +443,9 @@ function assertWithinSizeLimit(
     return;
   }
 
-  const largestLimit = Math.max(
-    ...Object.values(IMAGE_MODEL_CAPABILITIES).map(
-      (candidate) => candidate.maxInputImageBytes
-    )
-  );
-  const alternative =
-    caps.maxInputImageBytes < largestLimit
-      ? `, or use an OpenAI model (${largestLimit / MB}MB limit)`
-      : "";
-
   throw new ToolError(
     ErrorType.IMAGE_TOO_LARGE,
     `Image at '${source}' is ${(bytes / MB).toFixed(2)}MB, above the ${caps.maxInputImageBytes / MB}MB limit for '${model}' (${caps.label}).`,
-    `Resize or compress it${alternative}.`
+    "Resize or compress it."
   );
 }

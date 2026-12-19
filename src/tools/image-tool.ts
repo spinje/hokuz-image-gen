@@ -7,6 +7,7 @@
  * input schema, and the param -> GenerationConfig mapping.
  */
 
+import type { ProviderSelection } from "../services/provider-selection.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   GEMINI_PRICE_PER_IMAGE_USD,
@@ -33,7 +34,7 @@ import {
 /**
  * A Gemini per-image price as the guide quotes it ("$0.034", "$0.24"). The
  * table is `Partial`, so a missing row is not a type error: the throw fires
- * while this module loads and the server refuses to start. `constants.test.ts`
+ * during registration and the server refuses to start. `constants.test.ts`
  * pins a price for every resolution a Gemini model supports, so CI sees it first.
  */
 function usd(model: ImageModel, resolution: Resolution): string {
@@ -44,21 +45,30 @@ function usd(model: ImageModel, resolution: Resolution): string {
   return `$${price.toFixed(3).replace(/0$/, "")}`;
 }
 
-/**
- * The model guidance both TOOL_DESCRIPTIONs embed verbatim: which model to pick.
- * The Gemini figures come from the price table. The quality field carries
- * the OpenAI estimates. Both descriptions have a character budget (CLAUDE.md
- * gotcha 8): a rule about one field belongs in its describe string, not here.
- */
-export const MODEL_GUIDE = `Models (Gemini estimates per 1K image)
-- gemini-3.1-flash-lite-image (Nano Banana 2 Lite): ~5s, ${usd("gemini-3.1-flash-lite-image", "1K")}; 1K only. Cheapest Gemini; drafts and batches.
-- gemini-3.1-flash-image (Nano Banana 2, DEFAULT): ~11s, ${usd("gemini-3.1-flash-image", "1K")} (0.5K ${usd("gemini-3.1-flash-image", "0.5K")}, 2K ${usd("gemini-3.1-flash-image", "2K")}, 4K ${usd("gemini-3.1-flash-image", "4K")}); the only model with 1:4, 4:1, 1:8, 8:1. Best everyday choice.
-- gemini-3-pro-image (Nano Banana Pro): ~17s, ${usd("gemini-3-pro-image", "1K")} (1K/2K; 4K ${usd("gemini-3-pro-image", "4K")}). Photorealism, hero shots, factual content.
-- gpt-image-2.6-flare for fast generation and edits.
-- gpt-image-2.6-sunburst for detailed layouts and precise edits.
-- OpenAI quality levels are low, medium (default), high, xhigh and max. See quality for cost estimates. Use complexity to control planning.
-Gemini outputs jpeg only. OpenAI outputs jpeg, png or webp, including transparent PNG/WebP at 1K or 2K. No transparency with 4K, 0.5K, 1:4, 4:1, 1:8 or 8:1.
-With transparent_background=true read images[].transparency. Use include_preview=true for a visual check.`;
+export function modelGuide({ gemini, openai, defaultModel }: ProviderSelection): string {
+  const lines = [`Default model: ${defaultModel}.`];
+  if (gemini) {
+    const flash = "gemini-3.1-flash-image";
+    const pro = "gemini-3-pro-image";
+    lines.push(
+      "Gemini outputs jpeg only. Estimates per 1K image:",
+      `- gemini-3.1-flash-lite-image (Nano Banana 2 Lite) ~5s, ${usd("gemini-3.1-flash-lite-image", "1K")}. 1K only. Drafts and batches.`,
+      `- ${flash} (Nano Banana 2) ~11s, ${usd(flash, "1K")} (0.5K ${usd(flash, "0.5K")}, 2K ${usd(flash, "2K")}, 4K ${usd(flash, "4K")}). Everyday use. Only model with 1:4, 4:1, 1:8, 8:1.`,
+      `- ${pro} (Nano Banana Pro) ~17s, ${usd(pro, "1K")} (1K/2K, 4K ${usd(pro, "4K")}). Photorealism, hero shots, factual content.`,
+    );
+  }
+  if (openai) {
+    lines.push(
+      "OpenAI outputs jpeg, png or webp, including transparent PNG/WebP at 1K or 2K.",
+      "- gpt-image-2.6-flare for fast generation and edits.",
+      "- gpt-image-2.6-sunburst for detailed layouts and precise edits.",
+      "OpenAI quality levels are low, medium (default), high, xhigh and max. See quality for cost estimates. Use complexity to control planning.",
+    );
+    if (gemini) lines.push("No transparency with 4K, 0.5K, 1:4, 4:1, 1:8 or 8:1.");
+    lines.push("With transparent_background=true read images[].transparency. Use include_preview=true for a visual check.");
+  }
+  return lines.join("\n");
+}
 
 /** Annotations shared by both tools (same file-writing, never-overwriting behaviour). */
 export const IMAGE_TOOL_ANNOTATIONS = {

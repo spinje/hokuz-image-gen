@@ -1,10 +1,11 @@
+import type { ProviderSelection } from "../services/provider-selection.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { PreflightInputSchema, PreflightOutputSchema, type PreflightOutput } from "../schemas/preflight.js";
+import { preflightInputSchema, preflightOutputSchema, type PreflightOutput } from "../schemas/preflight.js";
 import { checkSettings } from "../services/image-preflight.js";
 import { ToolError } from "../types.js";
 
 const TOOL_DESCRIPTION = "Check generation or edit settings, expected size and output cost without creating an image. " +
-  "Set compare_models=true without model to compare alternatives. Keep every required constraint. " +
+  "Set compare_models=true without model to compare enabled models. Keep every required constraint. " +
   "This local check reads no images, contacts no provider and verifies no credentials. Estimates exclude text and " +
   "reference inputs and cannot guarantee total spend. Use the separate paid tools only when authorized.";
 
@@ -35,16 +36,16 @@ function summary(plan: PreflightOutput): string {
   return lines.join("\n");
 }
 
-export function registerPreflightImageTool(server: McpServer): void {
+export function registerPreflightImageTool(server: McpServer, selection: ProviderSelection): void {
   server.registerTool("hokuz_preflight_image", {
     title: "Check image settings and cost",
     description: TOOL_DESCRIPTION,
-    inputSchema: PreflightInputSchema,
-    outputSchema: PreflightOutputSchema,
+    inputSchema: preflightInputSchema(selection),
+    outputSchema: preflightOutputSchema(selection),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, input => {
     try {
-      const plan = checkSettings(input);
+      const plan = checkSettings(input, selection);
       return { structuredContent: plan, content: [{ type: "text", text: summary(plan) }] };
     } catch (error) {
       const reason = error instanceof ToolError ? `${error.message} ${error.issue.next_step}`

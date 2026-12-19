@@ -428,7 +428,7 @@ describe("API key resolution", () => {
   it("builds the client with OPENAI_API_KEY when it is set", async () => {
     vi.resetModules();
     ctorMock.mockReset();
-    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_API_KEY", "  test-key  ");
     const { generateImage } = await import("../openai.js");
     generateMock.mockResolvedValue(okResponse());
 

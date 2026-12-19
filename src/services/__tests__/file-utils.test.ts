@@ -292,7 +292,7 @@ describe("loadInputImage", () => {
 
     await expect(loadInputImage(big, GEMINI)).rejects.toThrowError(
       expect.objectContaining({
-        issue: expect.objectContaining({ code: ErrorType.IMAGE_TOO_LARGE }),
+        issue: expect.objectContaining({ code: ErrorType.IMAGE_TOO_LARGE, next_step: "Resize or compress it." }),
         message: `Image at '${big}' is 7.00MB, above the 7MB limit for 'gemini-3.1-flash-image' (Nano Banana 2).`,
       })
     );
@@ -393,7 +393,7 @@ describe("loadInputImage", () => {
 
     await expect(loadInputImage("https://example.com/big.png", GEMINI)).rejects.toThrowError(
       expect.objectContaining({
-        issue: expect.objectContaining({ code: ErrorType.IMAGE_TOO_LARGE }),
+        issue: expect.objectContaining({ code: ErrorType.IMAGE_TOO_LARGE, next_step: "Resize or compress it." }),
         message: expect.stringContaining("above the 7MB limit for 'gemini-3.1-flash-image'"),
       })
     );
@@ -410,7 +410,7 @@ describe("loadInputImage", () => {
 
     await expect(loadInputImage("https://example.com/lying.png", GEMINI)).rejects.toThrowError(
       expect.objectContaining({
-        issue: expect.objectContaining({ code: ErrorType.IMAGE_TOO_LARGE }),
+        issue: expect.objectContaining({ code: ErrorType.IMAGE_TOO_LARGE, next_step: "Resize or compress it." }),
         message: expect.stringContaining("above the 7MB limit"),
       })
     );

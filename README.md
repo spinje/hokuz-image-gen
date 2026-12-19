@@ -1,7 +1,8 @@
 # hokuz-image-gen
 
-An MCP (Model Context Protocol) server for generating and editing images using Google's Gemini image models via the [Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) and OpenAI's GPT Image 2.6 models via the [Images API](https://developers.openai.com/api/docs/guides/image-generation). All three tools accept an optional `model` parameter; the default is `gemini-3.1-flash-image` (Nano Banana 2).
+An MCP (Model Context Protocol) server for generating and editing images using Google's Gemini image models via the [Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) and OpenAI's GPT Image 2.6 models via the [Images API](https://developers.openai.com/api/docs/guides/image-generation). All three tools expose only [enabled providers](#provider-selection).
 
+- [Upgrading to 3.2](#upgrading-to-32) · [Provider selection](#provider-selection)
 - [New in 3.1](#new-in-31)
 - [Upgrading to 3.0](#upgrading-to-30)
 - [Features](#features)
@@ -12,9 +13,15 @@ An MCP (Model Context Protocol) server for generating and editing images using G
 - [Tools](#tools) — [`hokuz_preflight_image`](#hokuz_preflight_image) · [`hokuz_generate_image`](#hokuz_generate_image) · [`hokuz_edit_image`](#hokuz_edit_image)
 - [Troubleshooting](#troubleshooting)
 
+## Upgrading to 3.2
+
+**Check saved requests before upgrading.** With only OpenAI enabled, omitting `model` now selects `gpt-image-2.6-flare`. Calls that previously failed for a missing Gemini key can now send prompts and references to OpenAI and incur charges. With Gemini enabled the default remains Flash. Use an explicit model when routing matters. See [provider selection](#provider-selection) for overrides.
+
+Disabled models and their options disappear from all three tools, including comparison results. A stale model or field is rejected locally, even `transparent_background: false` on Gemini-only servers. Remove unsupported fields from stored requests. Use `npm ci` and `npm run build`, restart the server, and refresh the client's tool list after upgrading.
+
 ## New in 3.1
 
-- [Check settings and output prices](#hokuz_preflight_image) for a single model or compare all five without submitting a paid request.
+- [Check settings and output prices](#hokuz_preflight_image) for a single model or compare enabled models without submitting a paid request.
 - [Check the original alpha range](#optional-inline-previews) automatically on explicit transparency requests. This adds local decoding. Inline JPEG previews remain optional.
 
 Existing generation and edit arguments still work. Run `npm ci` and `npm run build`, restart the server and refresh the client's tool list.
@@ -51,11 +58,11 @@ Hokuz saves still images. A filename ending in `.svg` or `.gif` without an expli
 
 ## Models
 
-Select a model with the optional `model` parameter on any tool. The default is `gemini-3.1-flash-image`. Gemini models output **JPEG only**; OpenAI models output **JPEG, PNG or WebP**. All five share the same tool interface — capability differences are validated before any API call.
+Select a model with the optional `model` parameter on any tool. The [configured default](#provider-selection) applies when omitted. Gemini models output **JPEG only**; OpenAI models output **JPEG, PNG or WebP**. All five share the same tool interface — capability differences are validated before any API call.
 
 | Model ID | Provider | Name | Best for | Resolutions | Extreme aspect ratios | Speed¹ | Cost²/image |
 |----------|----------|------|----------|-------------|-----------------------|--------|-------------|
-| `gemini-3.1-flash-image` (default) | Google | Nano Banana 2 | Balanced generalist | `0.5K`, `1K`, `2K`, `4K` | Yes (`1:4`, `4:1`, `1:8`, `8:1`) | ~11 s | ~$0.07 (1K) |
+| `gemini-3.1-flash-image` | Google | Nano Banana 2 | Balanced generalist | `0.5K`, `1K`, `2K`, `4K` | Yes (`1:4`, `4:1`, `1:8`, `8:1`) | ~11 s | ~$0.07 (1K) |
 | `gemini-3.1-flash-lite-image` | Google | Nano Banana 2 Lite | Fast drafts, lowest Gemini cost | `1K` only | No | ~5 s | ~$0.034 |
 | `gemini-3-pro-image` | Google | Nano Banana Pro | Highest quality | `1K`, `2K`, `4K` | No | ~17 s | ~$0.13 (1K) |
 | `gpt-image-2.6-flare` | OpenAI | GPT Image 2.6 Flare | Fast iteration and edits | `1K`, `2K` | No | ~7 s (median) | set by `quality` |
@@ -156,7 +163,29 @@ export GOOGLE_API_KEY="your-api-key-here"
 export OPENAI_API_KEY="your-api-key-here"
 ```
 
-The server refuses to start with no key at all. With only one key it still starts and serves all three tools. Preflight can assess any listed model. Generation and editing require the selected provider’s key and name the missing variable on failure.
+### Provider selection
+
+By default Hokuz detects nonblank keys once at startup. `GEMINI_API_KEY` takes precedence over `GOOGLE_API_KEY`. Discovery checks key presence locally. Account access and credential validity are checked by the provider only on a paid call.
+
+| `HOKUZ_PROVIDERS` | Required keys | Visible models | Default model |
+|---|---|---|---|
+| Unset or `auto` | At least one | Models with a configured provider | Flash when Gemini is enabled, otherwise Flare |
+| `openai` | OpenAI | Flare and Sunburst | `gpt-image-2.6-flare` |
+| `gemini` | Gemini | Flash, Flash Lite and Pro | `gemini-3.1-flash-image` |
+| `openai,gemini` or `gemini,openai` | Both | All five | `gemini-3.1-flash-image` |
+
+Set `HOKUZ_DEFAULT_MODEL` to an exact enabled ID to override the default for generation, editing and single-model preflight. For example, to use only OpenAI even if both keys are present, add these entries to the MCP server's `env` alongside its existing credentials.
+
+```json
+{
+  "HOKUZ_PROVIDERS": "openai",
+  "HOKUZ_DEFAULT_MODEL": "gpt-image-2.6-sunburst"
+}
+```
+
+An explicit provider list requires every listed key. Use lowercase names and omit duplicates. Empty or unknown settings, missing keys and unavailable default IDs stop startup with a message on stderr. The server never substitutes another model for an explicit choice or retries on another provider. Restart and refresh client tools after any change. Adding or removing a key in auto mode can change the default on restart.
+
+All three tools remain available. On OpenAI-only servers the schema offers 1K and 2K, ten ratios, a 32,000-character prompt ceiling and up to 16 references. On Gemini-only servers it offers JPEG output, up to 50,000 characters and 14 references. With both enabled the schema publishes the combined options and checks restrictions for each model.
 
 ## Usage
 
@@ -209,6 +238,8 @@ The server runs via stdio transport. You usually do not need to run this command
 
 ## Tools
 
+The tables describe a server with both providers enabled. Use the connected server’s schema for the available fields, limits and default model.
+
 All three tool descriptions and the server instructions are kept within Claude Code's 2,048-character limit (a test enforces it), so rules about a single parameter live in that parameter's schema description, which clients receive in full. The server instructions, which Claude Code shows before a tool's schema is loaded, point callers at URL inputs and at the `settings` a result reports.
 
 For callers using `functions.exec` and `ALL_TOOLS`, the optional [discovery guide](guides/caller-discovery.md) shows how to inspect the needed tool without printing overlapping metadata. Give the guide to the caller explicitly; installing this server does not apply it automatically.
@@ -220,8 +251,8 @@ Use this optional, read-only tool for a quote or a compatibility check. Skip it 
 | Input | Meaning |
 |---|---|
 | `operation` | Required. Choose `generate` or `edit`. |
-| `model` | [Model ID](#models), default `gemini-3.1-flash-image`. |
-| `compare_models` | Defaults to `false`. Set to `true` and omit `model` to check all models in registry order. |
+| `model` | [Enabled model ID](#models). Uses the [server default](#provider-selection) for a single check. |
+| `compare_models` | Defaults to `false`. Set to `true` and omit `model` to check all enabled models in registry order. |
 | `aspect_ratio`, `resolution` | Generation defaults to 1:1 at 1K. Edits default to auto. OpenAI auto edits require omitting resolution and have unknown size and cost. |
 | `output_format` | Defaults to `jpeg`. Set `png` or `webp` explicitly when you plan to use that filename extension. |
 | `quality`, `complexity`, `temperature`, `transparent_background` | Same provider rules and defaults as [generation](#hokuz_generate_image). |
@@ -237,7 +268,7 @@ For example, to estimate three wide images, call `hokuz_preflight_image` with
 
 The compatible row predicts 2736×1536 at default medium quality. The estimated **image output** is $0.04794 each and $0.14382 for all three. Text and reference inputs cost extra on each request. Allow headroom. Once authorized, send the same image options to `hokuz_generate_image`, omit `operation` and add `prompt` and `output_path`. For edits pass actual `image_paths` in place of the planning count and dimensions. Keep `match_input` to resolve the target from the file.
 
-To compare transparent options, use `{"operation":"generate","compare_models":true,"output_format":"png","transparent_background":true}`. Expect three incompatible Gemini rows and two compatible OpenAI rows. Each row represents an alternative for the full quantity. Never add their prices. Omitting provider-specific options lets each model apply its defaults. Explicit options remain binding, so `quality: "medium"` excludes Gemini even though medium is the OpenAI default. No model is selected automatically. For a paid call, omit `compare_models` and `operation`, then pass the chosen row’s `model` explicitly.
+To compare transparent options, use `{"operation":"generate","compare_models":true,"output_format":"png","transparent_background":true}`. With both providers enabled expect three incompatible Gemini rows and two compatible OpenAI rows. With only OpenAI expect two rows. A Gemini-only server rejects these arguments at the schema boundary. Each row represents an alternative for the full quantity. Never add their prices. Omitting provider-specific options lets each model apply its defaults. Explicit options remain binding, so `quality: "medium"` excludes Gemini even though medium is the OpenAI default. No model is selected automatically. For a paid call, omit `compare_models` and `operation`, then pass the chosen row’s `model` explicitly.
 
 Read `results` with `requests_per_option` and the edit `input_count`. A `compatible` row gives effective `settings`, `expected_size`, `size_basis`, `output_only_usd_each` and `output_only_usd_batch`. A null field means unknown. OpenAI reports requested pixels. Gemini predicts from measurements where available and can quote a price even without dimensions. For a known matched size, `predicted_aspect_change_pct` compares predicted width/height to the first input. Positive means wider. Check the paid result for actual delivery and usage.
 
@@ -255,7 +286,7 @@ Generate images from text prompts.
 |-----------|------|----------|---------|-------------|
 | `prompt` | string | Yes | - | Describe the image and quote required lettering. Up to 32,000 characters on OpenAI or 50,000 on Gemini |
 | `output_path` | string | Yes | - | File path to save the image (directory or full path). When `output_format` is omitted, .svg and .gif filenames are rejected. Use a trailing slash for a new directory. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
-| `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
+| `model` | string | No | [Server default](#provider-selection) | Enabled model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
 | `aspect_ratio` | string | No | `"1:1"` | Target ratio; the delivered pixel size can differ from it by a few percent (the description lists the expected size per ratio; see [Output sizes](#output-sizes)). `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9`; plus `1:4`, `4:1`, `1:8`, `8:1` (flash only). OpenAI models accept the ten base ratios. Rejected if unsupported by the chosen model |
 | `resolution` | string | No | `"1K"` | `0.5K`, `1K`, `2K`, `4K`. Rejected if unsupported by the chosen model (Lite is `1K` only; Pro is `1K`/`2K`/`4K`; OpenAI models are `1K`/`2K`, where `1K` ≈ 1 megapixel and `2K` ≈ 4, derived from `aspect_ratio` with each edge rounded to a multiple of 16) |
 | `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
@@ -283,7 +314,7 @@ aspect_ratio: 3:4
 - `partial`: some images were saved; keep them and read `issue` before requesting only the shortfall.
 - `failed`: no image was saved. This does **not** mean generation never happened or that no charge was incurred.
 
-`issue` explains what prevented completion and what to do next. The text response includes the same saved paths and recovery advice. Each provider response is saved before requesting another image; a save failure stops further generation. Unsaved images cannot be retrieved later through this tool. Generation requests are never automatically retried, and an interrupted request may have completed at the provider. Schema errors, including retired model IDs and prompts above the shared 50,000-character ceiling, return `isError: true` with validation text. Read the text when there is no structured issue.
+`issue` explains what prevented completion and what to do next. The text response includes the same saved paths and recovery advice. Each provider response is saved before requesting another image; a save failure stops further generation. Unsaved images cannot be retrieved later through this tool. Generation requests are never automatically retried, and an interrupted request may have completed at the provider. Schema errors, including retired model IDs and prompts above the active schema’s `maxLength`, return `isError: true` with validation text. Read the text when there is no structured issue.
 
 `images[].path` is authoritative. `width`/`height` describe the saved image when available and can differ from the requested aspect ratio by a few percent (1:8 at 1K gives 352x2928, about 1:8.32); preview dimensions are separate. `aspect_error_pct` (added in 2.2.0) is that difference: (delivered width/height ÷ requested ratio − 1) × 100, signed and rounded to 2 decimals, so 352x2928 for 1:8 is `-3.83` (narrower than requested). It is present only when an explicit ratio (or an edit's `match_input`, measured against the ratio chosen) was requested and the image's size is known. A preview failure leaves the original usable and adds `preview_warning`.
 
@@ -316,7 +347,7 @@ Edit existing images using text instructions. Generative edits on either provide
 | `prompt` | string | Yes | - | Describe what should change and what must stay the same. OpenAI allows 32,000 characters including two per line break. The Gemini ceiling is 50,000 |
 | `image_paths` | string[] | Yes | - | Array of local image paths or public HTTP(S) URLs (pass a URL directly; no need to download it first), in prompt order ("first image" / "second image"). Gemini models: up to 14 images, 7 MB each, jpeg/png/webp/gif/heic/heif. OpenAI models: up to 16 images, 50 MB each, jpeg/png/webp only. Combined inputs must fit 128 MiB. Count, type and size are checked before any provider call. OpenAI charges for input images on each request |
 | `output_path` | string | Yes | - | File path to save result (directory or full path). When `output_format` is omitted, .svg and .gif filenames are rejected. Use a trailing slash for a new directory. An existing file is never overwritten: `-2`, `-3`, … is appended. Missing parent directories are created |
-| `model` | string | No | `"gemini-3.1-flash-image"` | Model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
+| `model` | string | No | [Server default](#provider-selection) | Enabled model ID: `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst` |
 | `aspect_ratio` | string | No | `"auto"` | `auto`, `match_input` or any generate target ratio (expected sizes as in [Output sizes](#output-sizes); none for `auto`). Gemini `auto` omits the ratio and still applies `resolution`; OpenAI `auto` lets the provider choose the size and rejects explicit `resolution`. Auto does not guarantee original framing. `match_input` (added in 2.3.0) reads the first image's displayed size from its header (JPEG with EXIF orientation applied, PNG, WebP or GIF; not HEIC/HEIF, which is rejected before any provider call) and uses the ratio the chosen model supports nearest to it, exactly as if that ratio had been passed. It approximates shape only. Use `images[].input_aspect_change_pct` to check the actual change. OpenAI accepts `resolution` with it. For extreme shapes the nearest supported ratio can be far off (only `gemini-3.1-flash-image` has `1:4`–`8:1`); `settings.match_error_pct` gives the difference. Rejected if unsupported by the chosen model |
 | `resolution` | string | No | `1K` (Gemini, or OpenAI with an explicit ratio or `match_input`) | `0.5K`, `1K`, `2K`, `4K`. Rejected if unsupported by the chosen model (Lite is `1K` only; Pro is `1K`/`2K`/`4K`; OpenAI models are `1K`/`2K`, where `1K` ≈ 1 megapixel and `2K` ≈ 4, derived from `aspect_ratio` with each edge rounded to a multiple of 16). No schema default here: on an OpenAI model it needs an explicit `aspect_ratio` or `match_input`, and `auto` plus a resolution is rejected |
 | `output_format` | string | No | Infer from path | An explicit value overrides the filename extension. Use `jpeg` for any model, or `png` or `webp` for OpenAI. If omitted, infer from .jpg, .jpeg, .png or .webp, reject .svg and .gif filenames, and default to JPEG for other names |
@@ -414,6 +445,7 @@ npm run lint         # ESLint (zero warnings allowed)
 npm test             # Vitest (no network; includes native image tests)
 npm run check        # typecheck + lint + test — the gate CI runs on every pull request
 
+npm run build && npm run smoke -- --local  # free discovery and preflight checks
 npm run build && npm run smoke   # paid check with configured providers (~$0.20 for both, requires sharp)
 ```
 
@@ -423,8 +455,9 @@ For the source layout and contributor guidance, see [CLAUDE.md](CLAUDE.md#projec
 
 For partial or failed delivery, read `issue.message` and `issue.next_step`. Keep saved files and report known costs and any uncertainty. After a partial delivery or uncertain completion, wait for the user to approve another paid attempt before requesting only the missing images.
 
+- **Unexpected model or unrecognized field** — Refresh the tool list and check the [startup selection](#provider-selection). Schema errors return `isError` with text. Choose only an enabled model that meets the task requirements.
 - **Credentials or access:** the server operator must configure the selected provider's key and account access. Do not pass API keys in tool arguments.
-- **Unsupported arguments** return `INVALID_MODEL_OPTION` when validation reaches the handler. Read `issue.message` and `issue.next_step` together. If the prompt is too long, remove repetition while keeping required wording and constraints. For an unsupported file type, confirm an acceptable deliverable before changing the extension. Never repeat the original request unchanged.
+- **Unsupported arguments** return `INVALID_MODEL_OPTION` when validation reaches the handler. Read `issue.message` and `issue.next_step` together. Model alternatives are checked against the requested settings, reference count and prompt limits before any files are loaded. For example, no enabled model can deliver native 4K PNG. Confirm whether 4K JPEG or PNG at 1K or 2K is acceptable. Use `hokuz_preflight_image` with `compare_models=true` to check revised settings. It cannot verify reference contents or account access. If the prompt is too long, remove repetition while keeping required wording and constraints. For an unsupported file type, confirm an acceptable deliverable before changing the extension. Never repeat the original request unchanged.
 - **No usable image:** inspect any returned model response. An empty image response alone does not establish a moderation block.
 - **Input download or file failure:** correct the indicated path, permissions, format or size. A URL must serve a public image with an appropriate content-type; downloading it and passing a local image file is another option.
 - **Unknown completion:** an interrupted request may have completed at the provider. There is no automatic retry or later retrieval through this tool.

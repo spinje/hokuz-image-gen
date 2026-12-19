@@ -47,7 +47,7 @@ export const label = "Google Gemini (Nano Banana)";
  * GEMINI_API_KEY is preferred; GOOGLE_API_KEY is accepted for compatibility.
  */
 function resolveApiKey(): string | undefined {
-  return process.env[ENV_VARS.geminiApiKey] || process.env[ENV_VARS.googleApiKey];
+  return process.env[ENV_VARS.geminiApiKey]?.trim() || process.env[ENV_VARS.googleApiKey]?.trim();
 }
 
 /** Whether this provider can be used at all; never throws. */

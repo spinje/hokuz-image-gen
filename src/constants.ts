@@ -116,15 +116,8 @@ export const PROMPT_LIMITS: Record<Provider, number> = {
 
 /** API and input limits */
 export const LIMITS = {
-  /** Shared schema ceiling. Provider validation can impose a smaller limit. */
-  maxPromptLength: Math.max(...Object.values(PROMPT_LIMITS)),
   /** Maximum number of images to generate per request */
   maxOutputImages: 4,
-  /**
-   * Schema bound for the number of input images: the largest limit any model
-   * has. The per-model limit is `maxInputImages` in the registry.
-   */
-  maxInputImages: 16,
   /** Local aggregate edit-input budget, independent of provider per-image caps. */
   maxTotalInputImageBytes: 128 * 1024 * 1024,
   /** Minimum temperature */
@@ -135,6 +128,8 @@ export const LIMITS = {
 
 /** Environment variable names for configuration */
 export const ENV_VARS = {
+  providers: "HOKUZ_PROVIDERS",
+  defaultModel: "HOKUZ_DEFAULT_MODEL",
   /** Optional output directory policy; relative output paths use this root. */
   outputRoot: "HOKUZ_OUTPUT_ROOT",
   /** Fallback Gemini API key environment variable (accepted for compatibility) */
@@ -336,11 +331,6 @@ export const IMAGE_MODEL_CAPABILITIES: Record<ImageModel, ImageModelCapabilities
   },
 };
 
-/** Every model that satisfies `supports`, in registry order, for a next_step to name. */
-function modelsWhere(supports: (caps: ImageModelCapabilities) => boolean, separator = ", "): string {
-  return IMAGE_MODELS.filter((model) => supports(IMAGE_MODEL_CAPABILITIES[model])).join(separator);
-}
-
 type ModelOptions = {
   model: ImageModel;
   /** Undefined means "not asked for"; the provider applies its own default. */
@@ -364,10 +354,19 @@ type OptionIssue = Pick<ToolIssue, "message" | "next_step">;
  * callers translate the explanation into a ToolError.
  */
 export function getUnsupportedModelOption(
-  args: ModelOptions, context: "paid" | "preflight" = "paid"
+  args: ModelOptions, context: "paid" | "preflight", models: readonly ImageModel[],
+  acceptsPrompt: (provider: Provider) => boolean = () => true
 ): OptionIssue | null {
-  const issues = modelOptionIssues(args, context);
-  if (context === "paid") return issues.next().value ?? null;
+  const issues = modelOptionIssues(args, context, models);
+  if (context === "paid") {
+    const first = issues.next().value;
+    if (!first) return null;
+    const eligible = models.filter(model => acceptsPrompt(IMAGE_MODEL_CAPABILITIES[model].provider));
+    const advice = recovery(args, eligible);
+    const promptNote = eligible.length === models.length ? "" :
+      " The prompt exceeds the prompt limit for some alternatives. Preflight checks settings only.";
+    return { message: first.message, next_step: advice + promptNote };
+  }
 
   const conflicts = [...issues];
   if (!conflicts.length) return null;
@@ -377,15 +376,111 @@ export function getUnsupportedModelOption(
   };
 }
 
-function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight"): Generator<OptionIssue, void> {
+// Reuse the same checks for every proposed change. Testing a single capability
+// can send a caller back and forth between two incompatible providers.
+function recovery(args: ModelOptions, models: readonly ImageModel[]): string {
+  const matches = (change: Partial<ModelOptions>) => models.filter(model =>
+    modelOptionIssues({ ...args, ...change, model }, "preflight", models).next().done
+  );
+  const { resolution, outputFormat, inputImageCount } = args;
+  const confirm = "Confirm which requirement can change.";
+  const alternatives = matches({});
+  const canKeepModel = (change: Partial<ModelOptions>) => matches(change).includes(args.model);
+  if (alternatives.length) {
+    const local = outputFormat && outputFormat !== "jpeg" && canKeepModel({ outputFormat: "jpeg" })
+      ? " If JPEG is acceptable, keep this model and use output_format jpeg with a .jpg path."
+      : resolution && !args.aspectRatio && canKeepModel({ aspectRatio: "1:1" })
+        ? " To keep this model and resolution, set aspect_ratio to 'match_input' or an explicit ratio."
+        : "";
+    return `To keep these settings, choose an enabled model: ${alternatives.join(", ")}.${local}`;
+  }
+
+  if (args.transparentBackground) {
+    const transparent = models.map(model => IMAGE_MODEL_CAPABILITIES[model]).filter(c => c.supportsTransparentBackground);
+    if (!transparent.length) return `No enabled model supports transparency with this prompt. ${confirm}`;
+    const fixes: string[] = [];
+    const change: Partial<ModelOptions> = {};
+    if (args.temperature !== undefined) {
+      change.temperature = undefined;
+      fixes.push("omit temperature");
+    }
+    if (outputFormat === "jpeg") {
+      change.outputFormat = "png";
+      fixes.push("use output_format png or webp with a matching output_path");
+    }
+    if (resolution && !transparent.some(c => c.resolutions.includes(resolution))) {
+      change.resolution = "1K";
+      fixes.push("choose 1K or 2K");
+    }
+    const ratio = args.aspectRatio;
+    if (ratio && !transparent.some(c => c.aspectRatios.includes(ratio))) {
+      change.aspectRatio = "1:1";
+      fixes.push("choose a supported ratio such as 1:1 or 16:9");
+    } else if (resolution && !ratio) {
+      change.aspectRatio = "1:1";
+      fixes.push("set aspect_ratio to 'match_input' or an explicit ratio");
+    }
+    const candidates = matches(change);
+    if (candidates.length && fixes.length) {
+      const changes = new Intl.ListFormat("en").format(fixes);
+      return `${confirm} For transparency, ${changes}. Compatible models after those changes: ${candidates.join(", ")}.`;
+    }
+    return `${confirm} Check transparency constraints with hokuz_preflight_image and compare_models=true before spending.`;
+  }
+
+  const sizes = resolution ? RESOLUTIONS.filter(value => matches({ resolution: value }).length) : [];
+  const jpegModels = outputFormat && outputFormat !== "jpeg" ? matches({ outputFormat: "jpeg" }) : [];
+  if (resolution && outputFormat && jpegModels.length && sizes.length) {
+    const format = outputFormat === "webp" ? "WebP" : "PNG";
+    const names = jpegModels.map(model => IMAGE_MODEL_CAPABILITIES[model].label).join(" or ");
+    return `No enabled model supports native ${resolution} ${format} output. ${confirm} ` +
+      `Gemini supports ${resolution} JPEG (${names}). OpenAI supports ${format} at ${sizes.join(" or ")}.`;
+  }
+
+  const options: string[] = [];
+  if (resolution && !args.aspectRatio && matches({ aspectRatio: "1:1" }).length) {
+    options.push("To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio.");
+  }
+  if (resolution && !args.aspectRatio && matches({ resolution: undefined }).length) {
+    options.push("Omit resolution to let the model choose the size.");
+  }
+  if (sizes.length) options.push(`Use resolution ${sizes.join(" or ")}.`);
+  if (jpegModels.length) {
+    options.push("Use output_format jpeg with a .jpg path.");
+  }
+  if (args.aspectRatio && matches({ aspectRatio: "1:1" }).length) {
+    options.push("Choose a supported aspect ratio such as 1:1.");
+  }
+  if (args.temperature !== undefined && matches({ temperature: undefined }).length) options.push("Omit temperature.");
+  if (args.quality && matches({ quality: undefined }).length) options.push("Omit quality.");
+  if (args.complexity && matches({ complexity: undefined }).length) options.push("Omit complexity.");
+  if (inputImageCount) {
+    const fewer = matches({ inputImageCount: 1 });
+    if (fewer.length) {
+      const limit = Math.max(...fewer.map(model => IMAGE_MODEL_CAPABILITIES[model].maxInputImages));
+      options.push(`Reduce the number of references to ${limit} or fewer.`);
+    }
+  }
+  const revisions = options.length > 1 ? `Choose one change.\n- ${options.join("\n- ")}` : options[0];
+  return [
+    `No enabled model meets all requirements. ${confirm}`, revisions,
+    "Recheck with hokuz_preflight_image and compare_models=true before spending.",
+  ].filter(Boolean).join("\n");
+}
+
+function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight", models: readonly ImageModel[]): Generator<OptionIssue, void> {
   const caps = IMAGE_MODEL_CAPABILITIES[args.model];
   const who = context === "preflight" ? "This model" : `Model '${args.model}' (${caps.label})`;
 
-  const transparencyHint = "Keep this model only if opaque JPEG is acceptable. For transparency, recheck all constraints with OpenAI and PNG or WebP.";
+  const transparent = models.filter(model => IMAGE_MODEL_CAPABILITIES[model].supportsTransparentBackground);
+  const transparencyHint = !transparent.length
+    ? "This server supports opaque output only. If transparency is required, use another workflow."
+    : "Keep this model only if opaque JPEG is acceptable. For transparency, recheck all constraints with OpenAI and PNG or WebP.";
   // Check transparency first. A model switch that loses alpha is not a fix.
-  if (args.transparentBackground) {
+  if (args.transparentBackground && !transparent.length) {
+    yield { message: `${who} does not support transparent_background.`, next_step: transparencyHint };
+  } else if (args.transparentBackground) {
     const { resolution, aspectRatio } = args;
-    const transparent = IMAGE_MODELS.filter(model => IMAGE_MODEL_CAPABILITIES[model].supportsTransparentBackground);
     const conflicts = [];
     if (resolution && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].resolutions.includes(resolution))) {
       conflicts.push(`resolution '${resolution}'`);
@@ -399,21 +494,16 @@ function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight"): 
         next_step: "Confirm which requirement can change. Transparent output requires OpenAI and PNG or WebP. Choose 1K or 2K and a supported ratio such as 1:1 or 16:9. If all requirements are mandatory, use another workflow.",
       };
     }
-    const editHint = resolution && !aspectRatio ? " To keep resolution, set aspect_ratio to 'match_input' or an explicit ratio." : "";
     if (args.temperature !== undefined && !transparent.some(model => IMAGE_MODEL_CAPABILITIES[model].supportsTemperature)) {
       yield {
         message: "No supported model combines transparent_background=true with temperature.",
-        next_step: context === "preflight"
-          ? "Omit temperature only if optional."
-          : `Omit temperature and use an OpenAI model (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+        next_step: "Omit temperature only if optional.",
       };
     }
     if (!caps.supportsTransparentBackground) {
       yield {
         message: `${who} does not support transparent_background.`,
-        next_step: context === "preflight"
-          ? transparencyHint
-          : `Use a model that supports it (${transparent.join(", ")}) with output_format png or webp.${editHint}`,
+        next_step: transparencyHint,
       };
     }
   }
@@ -421,18 +511,14 @@ function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight"): 
   if (args.resolution !== undefined && !caps.resolutions.includes(args.resolution)) {
     yield {
       message: `${who} does not support resolution '${args.resolution}'. Supported resolutions: ${caps.resolutions.join(", ")}.`,
-      next_step: context === "preflight"
-        ? "Choose a supported resolution if acceptable."
-        : `Choose one of those, or a model that supports '${args.resolution}': ${modelsWhere((c) => c.resolutions.includes(args.resolution!))}.`,
+      next_step: "Choose a supported resolution if acceptable.",
     };
   }
 
   if (args.aspectRatio && !caps.aspectRatios.includes(args.aspectRatio)) {
     yield {
       message: `${who} does not support aspect ratio '${args.aspectRatio}'. Supported aspect ratios: ${caps.aspectRatios.join(", ")}.`,
-      next_step: context === "preflight"
-        ? "Choose a supported aspect ratio if acceptable."
-        : `Choose one of those, or a model that supports '${args.aspectRatio}': ${modelsWhere((c) => c.aspectRatios.includes(args.aspectRatio!))}.`,
+      next_step: "Choose a supported aspect ratio if acceptable.",
     };
   }
 
@@ -454,46 +540,38 @@ function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight"): 
   if (args.outputFormat !== undefined && !caps.outputFormats.includes(args.outputFormat)) {
     yield {
       message: `${who} does not support output_format '${args.outputFormat}'.`,
-      next_step: context === "preflight"
-        ? `This model can only use ${caps.outputFormats.join(", ")}.`
-        : `Use ${caps.outputFormats.join(", ")}, or a model that supports '${args.outputFormat}': ${modelsWhere((c) => c.outputFormats.includes(args.outputFormat!))}.`,
+      next_step: `This model can only use ${caps.outputFormats.join(", ")}.`,
     };
   }
 
   if (args.quality !== undefined && !caps.qualities.includes(args.quality)) {
     if (caps.qualities.length === 0) {
+      const hasQuality = models.some(model => IMAGE_MODEL_CAPABILITIES[model].qualities.length);
       yield {
-        message: `${who} does not accept 'quality'; it is an OpenAI-only option.`,
-        next_step: context === "preflight"
-          ? "Omit quality only if optional."
-          : `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.qualities.length > 0)}.`,
+        message: `${who} does not accept 'quality'${hasQuality ? "; it is an OpenAI-only option" : ""}.`,
+        next_step: "Omit quality only if optional.",
       };
     } else {
       yield { message: `${who} does not support quality '${args.quality}'.`, next_step: `Choose one of these qualities: ${caps.qualities.join(", ")}.` };
     }
   }
 
-  const { complexity } = args;
-  if (complexity !== undefined && !caps.complexities.includes(complexity)) {
-    const alternatives = modelsWhere((c) => c.complexities.includes(complexity), " or ");
+  if (args.complexity !== undefined && !caps.complexities.includes(args.complexity)) {
     yield {
       message: `${who} does not accept 'complexity'.`,
-      next_step: context === "preflight"
-        ? "Omit complexity only if optional."
-        : alternatives ? `Omit it or use ${alternatives}.` : `Choose a supported complexity: ${COMPLEXITIES.join(", ")}.`,
+      next_step: "Omit complexity only if optional.",
     };
   }
 
   if (args.temperature !== undefined && !caps.supportsTemperature) {
+    const hasTemperature = models.some(model => IMAGE_MODEL_CAPABILITIES[model].supportsTemperature);
     yield {
-      message: `${who} does not accept 'temperature'; it is a Gemini-only option.`,
-      next_step: context === "preflight"
-        ? "Omit temperature only if optional."
-        : `Omit it, or use a model that accepts it: ${modelsWhere((c) => c.supportsTemperature)}.`,
+      message: `${who} does not accept 'temperature'${hasTemperature ? "; it is a Gemini-only option" : ""}.`,
+      next_step: "Omit temperature only if optional.",
     };
   }
 
-  if (args.transparentBackground && args.outputFormat === "jpeg") {
+  if (args.transparentBackground && transparent.length && args.outputFormat === "jpeg") {
     const pathHint = context === "paid" ? " and use a matching output_path" : "";
     yield {
       message: "transparent_background requires output_format 'png' or 'webp' (JPEG has no alpha channel).",
@@ -505,15 +583,7 @@ function* modelOptionIssues(args: ModelOptions, context: "paid" | "preflight"): 
 
   if (args.inputImageCount !== undefined && args.inputImageCount > caps.maxInputImages) {
     const message = `${who} accepts at most ${caps.maxInputImages} input images; ${args.inputImageCount} were given.`;
-    if (context === "preflight") {
-      yield { message, next_step: `Confirm whether input_count can be reduced to ${caps.maxInputImages} or fewer.` };
-      return;
-    }
-    const alternative =
-      caps.maxInputImages < LIMITS.maxInputImages
-        ? `, or use an OpenAI model (up to ${LIMITS.maxInputImages})`
-        : "";
-    yield { message, next_step: `Remove images${alternative}.` };
+    yield { message, next_step: `Confirm whether input_count can be reduced to ${caps.maxInputImages} or fewer.` };
   }
 }
 
@@ -533,8 +603,7 @@ export function getUnsupportedInputImage(args: {
   }
 
   const supported = caps.inputMimeTypes.map((mime) => mime.replace("image/", "")).join(", ");
-  const alternative = caps.provider === "openai" ? ", or use a Gemini model" : "";
-  return { message: `Model '${args.model}' (${caps.label}) does not accept ${args.mimeType} input ('${args.path}'). Supported input formats: ${supported}.`, next_step: `Convert the image${alternative}.` };
+  return { message: `Model '${args.model}' (${caps.label}) does not accept ${args.mimeType} input ('${args.path}'). Supported input formats: ${supported}.`, next_step: "Convert the image." };
 }
 
 /**

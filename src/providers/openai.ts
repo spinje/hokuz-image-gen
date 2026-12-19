@@ -63,14 +63,14 @@ export const label = "OpenAI (GPT Image 2.6)";
 
 /** Whether this provider can be used at all; never throws. */
 export function hasApiKey(): boolean {
-  return Boolean(process.env[ENV_VARS.openaiApiKey]);
+  return Boolean(process.env[ENV_VARS.openaiApiKey]?.trim());
 }
 
 /**
  * Get the OpenAI API key, or explain which model cannot be used without it.
  */
 export function getApiKey(model: ImageModel): string {
-  const apiKey = process.env[ENV_VARS.openaiApiKey];
+  const apiKey = process.env[ENV_VARS.openaiApiKey]?.trim();
 
   if (!apiKey) {
     throw new ToolError(

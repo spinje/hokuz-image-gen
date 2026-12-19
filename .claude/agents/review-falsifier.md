@@ -29,7 +29,7 @@ Follow `.claude/agents/REVIEW-PROTOCOL.md` (read it first) for scope, severity, 
 
 ## Execution Vehicles
 
-1. **`npm run build && npm run smoke`** (`scripts/smoke.mjs`) — covers both OpenAI models and Gemini Lite, including transparency and free rejections. With both keys, seven paid calls (~$0.20) and one rejected Gemini key use the entire eight-call cap. Run it only when the change covers these models and fits the remaining allowance. Otherwise use targeted calls.
+1. **`npm run build && npm run smoke`** (`scripts/smoke.mjs`) — covers enabled providers using explicit models, including transparency and free rejections. With both keys, seven paid calls (~$0.20) and one rejected Gemini key use the entire eight-call cap. Run it only when the change covers these models and fits the remaining allowance. Otherwise use targeted calls.
 2. **A Node script driving the built server over stdio** — the production path. Use the SDK's `Client` + `StdioClientTransport` pointed at `node dist/index.js` with `GEMINI_API_KEY` and/or `OPENAI_API_KEY` in `env`. Call `listTools`, then `callTool` with the attack arguments, and print the full result. `src/__tests__/harness.ts` shows the client side; swap `InMemoryTransport` for `StdioClientTransport`.
 3. **`npx @modelcontextprotocol/inspector --cli node dist/index.js --method tools/call ...`** when a one-shot call is enough.
 4. **`node -e` against `dist/providers/gemini.js` or `dist/providers/openai.js`** for provider-level promises (request shape accepted by the API, parse of a real response).
@@ -39,7 +39,7 @@ Verify the file, not just the response: `file <path>` should report the requeste
 ## Method
 
 ### 1. Extract the promises
-From the diff, the commit messages, the PR description if present, the `TOOL_DESCRIPTION` and README rows the change touched, and the headline implicit promise ("users can now X"). Write each as *after this change, X happens when Y*. A vague claim becomes your first finding ("not falsifiable as written").
+From the diff, the commit messages, the PR description if present, the `toolDescription(selection)` and README rows the change touched, and the headline implicit promise ("users can now X"). Write each as *after this change, X happens when Y*. A vague claim becomes your first finding ("not falsifiable as written").
 
 ### 2. Rank by consequence and cap honestly
 Attack first the claims whose failure gives the caller a wrong image or a wrong "success". You will not attack everything — **list what you did not attack and why.**

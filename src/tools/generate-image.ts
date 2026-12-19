@@ -6,16 +6,17 @@
  * the `model` parameter.
  */
 
+import type { ProviderSelection } from "../services/provider-selection.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { GenerateImageInputSchema } from "../schemas/generate.js";
-import { ImageToolOutputSchema } from "../schemas/output.js";
+import { generateImageInputSchema } from "../schemas/generate.js";
+import { imageToolOutputSchema } from "../schemas/output.js";
 import { generateImage, validateGenerationConfig, requireProviderKey } from "../providers/index.js";
 import { inferOutputFormatFromPath, preflightOutputPath } from "../services/file-utils.js";
 import { acquireImageOperation, throwIfImageCancelled } from "../services/image-operation.js";
 import type { GenerationConfig } from "../types.js";
 import {
   IMAGE_TOOL_ANNOTATIONS,
-  MODEL_GUIDE,
+  modelGuide,
   imageToolError,
   runImageTool,
 } from "./image-tool.js";
@@ -24,30 +25,32 @@ import { DEFAULTS } from "../constants.js";
 /**
  * Tool description for LLM discoverability
  */
-const TOOL_DESCRIPTION = `Generate still images from text with Gemini (Nano Banana) or OpenAI GPT Image 2.6 and save them locally. Unsupported model options fail before any provider request. For SVG or GIF, use another tool.
+function toolDescription(selection: ProviderSelection): string {
+  const example = selection.openai
+    ? 'Sticker: model="gpt-image-2.6-flare", transparent_background=true, output_path="~/stickers/logo.png"'
+    : 'Poster: model="gemini-3.1-flash-image", aspect_ratio="2:3", output_path="~/poster.jpg"';
+  return `Generate still images from text and save them locally. Unsupported model options fail before any provider request. For SVG or GIF, use another tool.
 
-- aspect_ratio is a target: its field lists sizes per ratio; images[].aspect_error_pct is the drift. Resize or crop for an exact ratio.
+- aspect_ratio is a target. Its field lists sizes per ratio. images[].aspect_error_pct is the drift. Resize or crop for an exact ratio.
 - Check status even on success. For partial or failed results, keep images[].path and follow issue.next_step. Never retry automatically.
-- SERVER_BUSY: one image call runs at a time; retry after it finishes. No request was sent.
-- A model whose provider key is not configured fails at call time.
+- SERVER_BUSY means one image call is active. Wait for it to finish. No request was sent.
 
-${MODEL_GUIDE}
+${modelGuide(selection)}
 
-Examples:
-- Sticker: model="gpt-image-2.6-flare", transparent_background=true, output_path="~/stickers/logo.png"
-- Poster with text: model="gpt-image-2.6-sunburst", quality="high", aspect_ratio="2:3"`;
+${example}`;
+}
 
 /**
  * Register the generate_image tool with the MCP server
  */
-export function registerGenerateImageTool(server: McpServer): void {
+export function registerGenerateImageTool(server: McpServer, selection: ProviderSelection): void {
   server.registerTool(
     "hokuz_generate_image",
     {
       title: "Generate Image",
-      description: TOOL_DESCRIPTION,
-      inputSchema: GenerateImageInputSchema,
-      outputSchema: ImageToolOutputSchema,
+      description: toolDescription(selection),
+      inputSchema: generateImageInputSchema(selection),
+      outputSchema: imageToolOutputSchema(selection),
       annotations: IMAGE_TOOL_ANNOTATIONS,
     },
     async (params, { signal }) => {
@@ -56,7 +59,7 @@ export function registerGenerateImageTool(server: McpServer): void {
       try {
         // The SDK has already applied the schema's .default() values; these fallbacks
         // are defence in depth only. Optionality is decided by .default() in the schema.
-        const model = params.model ?? DEFAULTS.model;
+        const model = params.model ?? selection.defaultModel;
         const aspectRatio = params.aspect_ratio ?? DEFAULTS.aspectRatio;
         const resolution = params.resolution ?? DEFAULTS.resolution;
         // Explicit output_format wins; otherwise the output_path's extension
@@ -82,7 +85,7 @@ export function registerGenerateImageTool(server: McpServer): void {
         };
 
         // Validate model options before any API call (fail fast, no downgrades)
-        validateGenerationConfig(config, { prompt: params.prompt });
+        validateGenerationConfig(config, { prompt: params.prompt }, selection);
         throwIfImageCancelled(signal);
         requireProviderKey(model);
         release = acquireImageOperation();
@@ -95,7 +98,7 @@ export function registerGenerateImageTool(server: McpServer): void {
           requestedCount: params.num_images ?? DEFAULTS.numImages,
           includePreview: params.include_preview ?? false,
           signal,
-          produce: () => generateImage(params.prompt, config, signal),
+          produce: () => generateImage(params.prompt, config, signal, selection),
         });
       } catch (error) {
         return imageToolError(error, !pipelineStarted);

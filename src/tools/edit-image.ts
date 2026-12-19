@@ -7,9 +7,10 @@
  * multi-image composition.
  */
 
+import type { ProviderSelection } from "../services/provider-selection.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { EditImageInputSchema } from "../schemas/edit.js";
-import { ImageToolOutputSchema } from "../schemas/output.js";
+import { editImageInputSchema } from "../schemas/edit.js";
+import { imageToolOutputSchema } from "../schemas/output.js";
 import { editImage, validateGenerationConfig, requireProviderKey } from "../providers/index.js";
 import { acquireImageOperation, throwIfImageCancelled } from "../services/image-operation.js";
 import {
@@ -20,7 +21,7 @@ import {
 import { ErrorType, ToolError, type GenerationConfig, type InputImage } from "../types.js";
 import {
   IMAGE_TOOL_ANNOTATIONS,
-  MODEL_GUIDE,
+  modelGuide,
   imageToolError,
   runImageTool,
 } from "./image-tool.js";
@@ -31,14 +32,19 @@ import { displayedPixelSize, type PixelSize } from "../services/image-size.js";
 /**
  * Tool description for LLM discoverability
  */
-const TOOL_DESCRIPTION = `Edit or combine reference images with Gemini (Nano Banana) or OpenAI GPT Image 2.6. Saves still images locally. For SVG or GIF output, use another tool.
+function toolDescription(selection: ProviderSelection): string {
+  const ratioRule = selection.openai
+    ? 'For OpenAI with resolution, set aspect_ratio="match_input" or an explicit ratio. '
+    : "";
+  return `Edit or combine reference images. Saves still images locally. For SVG or GIF output, use another tool.
 
 - Edits may change other details. No mask. Name what to change and preserve, then inspect the file before claiming visual success.
-- For OpenAI with resolution, set aspect_ratio="match_input" or an explicit ratio. Compare delivered shape with the first input using images[].input_aspect_change_pct for match_input.
+- ${ratioRule}Compare delivered shape with the first input using images[].input_aspect_change_pct for match_input.
 - Check status, keep saved images[].path and read issue.next_step on partial or failed results. Never retry uncertain work automatically.
 - Unsupported options and missing keys fail before inputs load. SERVER_BUSY means no request was sent. Wait for the active call to finish.
 
-${MODEL_GUIDE}`;
+${modelGuide(selection)}`;
+}
 
 /**
  * The displayed size of the first input, which match_input shapes the output
@@ -61,14 +67,14 @@ function firstInputSize(image: InputImage, source: string): PixelSize {
 /**
  * Register the edit_image tool with the MCP server
  */
-export function registerEditImageTool(server: McpServer): void {
+export function registerEditImageTool(server: McpServer, selection: ProviderSelection): void {
   server.registerTool(
     "hokuz_edit_image",
     {
       title: "Edit Image",
-      description: TOOL_DESCRIPTION,
-      inputSchema: EditImageInputSchema,
-      outputSchema: ImageToolOutputSchema,
+      description: toolDescription(selection),
+      inputSchema: editImageInputSchema(selection),
+      outputSchema: imageToolOutputSchema(selection),
       annotations: IMAGE_TOOL_ANNOTATIONS,
     },
     async (params, { signal }) => {
@@ -77,7 +83,7 @@ export function registerEditImageTool(server: McpServer): void {
       try {
         // The SDK has already applied the schema's .default() values; these fallbacks
         // are defence in depth only. Optionality is decided by .default() in the schema.
-        const model = params.model ?? DEFAULTS.model;
+        const model = params.model ?? selection.defaultModel;
         const aspectRatioParam = params.aspect_ratio ?? "auto";
         const matchInput = aspectRatioParam === "match_input";
         // Explicit output_format wins; otherwise the output_path's extension
@@ -113,7 +119,7 @@ export function registerEditImageTool(server: McpServer): void {
         const validation = { prompt: params.prompt, inputImageCount: params.image_paths.length };
         validateGenerationConfig(
           matchInput ? withSupportedRatio(config) : config,
-          validation
+          validation, selection
         );
         throwIfImageCancelled(signal);
         requireProviderKey(model);
@@ -133,7 +139,7 @@ export function registerEditImageTool(server: McpServer): void {
             // Before the remaining inputs load: an unreadable size fails fast.
             matchedInput = firstInputSize(image, imagePath);
             config = { ...config, aspectRatio: nearestAspectRatio(model, matchedInput.width, matchedInput.height) };
-            validateGenerationConfig(config, validation);
+            validateGenerationConfig(config, validation, selection);
           }
         }
 
@@ -145,7 +151,7 @@ export function registerEditImageTool(server: McpServer): void {
           requestedCount: params.num_images ?? DEFAULTS.numImages,
           includePreview: params.include_preview ?? false,
           signal,
-          produce: () => editImage(params.prompt, inputImages, config, signal),
+          produce: () => editImage(params.prompt, inputImages, config, signal, selection),
         });
       } catch (error) {
         return imageToolError(error, !pipelineStarted);

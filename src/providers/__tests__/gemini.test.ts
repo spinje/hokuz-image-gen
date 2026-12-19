@@ -584,9 +584,9 @@ describe("API key resolution", () => {
     expect(ctorMock).toHaveBeenCalledWith({ apiKey: "gemini-key" });
   });
 
-  it("falls back to GOOGLE_API_KEY", async () => {
-    vi.stubEnv("GEMINI_API_KEY", "");
-    vi.stubEnv("GOOGLE_API_KEY", "google-key");
+  it("falls back to the trimmed GOOGLE_API_KEY when the preferred key is blank", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "   ");
+    vi.stubEnv("GOOGLE_API_KEY", "  google-key  ");
     const { generateImage } = await freshGenerate();
     await generateImage("p", baseConfig);
     expect(ctorMock).toHaveBeenCalledWith({ apiKey: "google-key" });

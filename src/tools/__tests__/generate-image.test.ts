@@ -50,7 +50,8 @@ describe(TOOL, () => {
         message: expect.stringContaining("No supported model combines transparent_background=true"),
         next_step: expect.stringContaining("Confirm which requirement can change"),
       } });
-      expect(firstText(result)).toContain("1K or 2K");
+      if (options.resolution) expect(firstText(result)).toContain("1K or 2K");
+      if (options.aspect_ratio) expect(firstText(result)).toContain("supported ratio such as 1:1 or 16:9");
     }
     expect(generateMock).not.toHaveBeenCalled();
     generateMock.mockResolvedValue(okResponse());
@@ -102,7 +103,7 @@ describe(TOOL, () => {
       quality: undefined,
       complexity: undefined,
       transparentBackground: undefined,
-    }, expect.any(AbortSignal));
+    }, expect.any(AbortSignal), expect.objectContaining({ defaultModel: DEFAULTS.model }));
 
     const saved = path.join(tmp, "lake.jpg");
     expect(await fs.readFile(saved)).toEqual(Buffer.from("fake-jpeg-bytes"));
@@ -330,4 +331,47 @@ describe(TOOL, () => {
     );
     expect(generateMock).not.toHaveBeenCalled();
   });
+});
+
+it("explains the same 4K PNG tradeoff from either provider without suggesting a circular switch", async () => {
+  const args = { prompt: "p", output_path: path.join(tmp, "poster.png"), resolution: "4K" };
+  for (const model of ["gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gpt-image-2.6-flare"]) {
+    const rejected = await harness.callTool(TOOL, { ...args, model });
+    const advice = "No enabled model supports native 4K PNG output. Confirm which requirement can change. " +
+      "Gemini supports 4K JPEG (Nano Banana 2 or Nano Banana Pro). OpenAI supports PNG at 1K or 2K.";
+    expect(rejected.structuredContent).toMatchObject({
+      status: "failed", issue: { code: "INVALID_MODEL_OPTION", next_step: advice },
+    });
+    expect(firstText(rejected)).toContain(advice);
+  }
+  expect(generateMock).not.toHaveBeenCalled();
+  generateMock.mockResolvedValue(okResponse());
+  const accepted = await harness.callTool(TOOL, { ...args, output_format: "jpeg" });
+  expect(accepted.structuredContent).toMatchObject({ status: "complete", settings: { resolution: "4K", output_format: "jpeg" } });
+  expect(generateMock).toHaveBeenCalledTimes(1);
+});
+
+it("filters recommendations by the remaining options and the prompt limit", async () => {
+  const base = { prompt: "p", output_path: path.join(tmp, "art.webp"), model: "gemini-3.1-flash-image" };
+  const supported = await harness.callTool(TOOL, base);
+  expect(firstText(supported)).toContain("gpt-image-2.6-flare");
+  const large = await harness.callTool(TOOL, { ...base, resolution: "4K" });
+  expect(firstText(large)).toContain("OpenAI supports WebP at 1K or 2K.");
+  const small = await harness.callTool(TOOL, { ...base, resolution: "0.5K" });
+  expect(firstText(small)).toContain("Gemini supports 0.5K JPEG (Nano Banana 2).");
+  for (const [extra, expected] of [
+    [{ temperature: 0 }, "Omit temperature."],
+    [{ aspect_ratio: "4:1" }, "Choose a supported aspect ratio"],
+    [{ prompt: "p".repeat(32_001) }, "prompt limit"],
+  ] as const) {
+    const result = await harness.callTool(TOOL, { ...base, ...extra });
+    const text = firstText(result);
+    expect(text).toContain("Confirm which requirement can change");
+    expect(text).toContain("Use output_format jpeg with a .jpg path.");
+    expect(text).toContain(expected);
+    expect(text).not.toMatch(/OpenAI supports|gpt-image-2.6/);
+  }
+  const fixedQuality = await harness.callTool(TOOL, { ...base, resolution: "4K", quality: "high" });
+  expect(firstText(fixedQuality)).toContain("Use resolution 1K or 2K.");
+  expect(firstText(fixedQuality)).not.toContain("Gemini supports 4K JPEG");
 });
